@@ -253,7 +253,7 @@ CREATE TABLE IF NOT EXISTS `announcement_reads` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT IGNORE INTO `announcements` (`id`, `title`, `content`, `audience`, `priority`, `author_id`, `attachment_name`, `attachment_url`, `attachment_type`, `attachment_size`, `created_at`) VALUES
-(1, 'Midterm Examination Schedule Released - Fall 2026', 'All undergraduate students are advised to download their verified midterm examination slips from the portal. Exams begin Monday, Nov 24, 2026.', 'students', 'urgent', 4, 'Midterm_Exam_Schedule_Fall2026.pdf', 'uploads/announcements/Midterm_Exam_Schedule_Fall2026.pdf', 'document', '245 KB', '2026-11-05 09:00:00'),
+(1, 'Fall 2026 Academic Calendar & Lab Schedule Released', 'All undergraduate students are advised to review the updated Fall 2026 academic calendar and weekly lab schedule in their portal.', 'students', 'urgent', 4, 'Academic_Calendar_Fall2026.pdf', 'uploads/announcements/Academic_Calendar_Fall2026.pdf', 'document', '245 KB', '2026-11-05 09:00:00'),
 (2, 'Departmental Seminar: Modern LLM Fine-Tuning in PyTorch', 'Dr. Farhan Ali will conduct an intensive 3-hour seminar in CS Lab 2 on Friday at 02:30 PM. All BSCS 7th and 8th semester students are requested to attend.', 'cs_only', 'important', 3, 'LLM_Seminar_Flyer.png', 'campus.jpg', 'image', '1.2 MB', '2026-11-04 14:20:00'),
 (3, 'Faculty Research Grant Applications Due', 'Faculty members are reminded that Higher Education Commission (HEC) National Research Program proposals must be submitted to the ORIC office by Nov 30.', 'teachers', 'normal', 4, NULL, NULL, NULL, NULL, '2026-11-02 11:15:00');
 
@@ -420,7 +420,7 @@ CREATE TABLE IF NOT EXISTS `notification_reads` (
 INSERT IGNORE INTO `notifications` (`id`, `user_id`, `role`, `department_id`, `course_id`, `title`, `message`, `type`, `link_url`, `created_at`) VALUES
 (1, 1, 'student', 1, 17, 'New Assignment Deadline: CS-401', 'Assignment 2 (CNN Backprop Math) deadline scheduled for 4 days from now.', 'assignment', '#tab-deadlines', NOW()),
 (2, 1, 'student', 1, 17, 'Upcoming Quiz Scheduled: CS-401', 'Quiz 2 on Neural Activation Functions announced for Monday at 09:00 AM in CS Lab 2.', 'quiz', '#tab-deadlines', NOW()),
-(3, NULL, 'student', 1, NULL, 'Midterm Slips Ready for Download', 'Official exam entry slips are now active on the portal update center.', 'announcement', '#tab-updates', NOW()),
+(3, NULL, 'student', 1, NULL, 'Fall 2026 Academic Calendar & Handouts Updated', 'Updated course syllabus handouts and weekly lab schedules are now active in your portal.', 'announcement', '#tab-updates', NOW()),
 (4, 2, 'teacher', 1, 17, 'Welcome to Semester 7 Faculty Console', 'Review your teaching timetable and scheduled course allocations.', 'system', '#tab-overview', NOW());
 
 SET FOREIGN_KEY_CHECKS = 1;

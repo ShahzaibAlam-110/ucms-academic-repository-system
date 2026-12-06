@@ -5,6 +5,11 @@
 
 declare(strict_types=1);
 
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('Access denied: This verification suite can only be executed from the command line (CLI).');
+}
+
 require_once __DIR__ . '/config/db.php';
 
 $pdo = Database::getConnection();

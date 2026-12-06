@@ -774,6 +774,7 @@ $facultyQuizDeadlines = $quizStmt->fetchAll();
 
     </div>
 
+    <?php require __DIR__ . '/../includes/search_panel.php'; ?>
   </main>
 
   <!-- =========================================================================

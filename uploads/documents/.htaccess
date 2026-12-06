@@ -1,0 +1,2 @@
+# Block direct HTTP access to protected course documents; all downloads must go through download.php
+Require all denied

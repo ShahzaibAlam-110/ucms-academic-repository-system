@@ -642,6 +642,7 @@ $deptQuizzes = $deptQuizStmt->fetchAll();
       </div>
     </div>
 
+    <?php require __DIR__ . '/../includes/search_panel.php'; ?>
   </main>
 
   <!-- =========================================================================
@@ -672,7 +673,7 @@ $deptQuizzes = $deptQuizStmt->fetchAll();
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Temporary Password *</label>
-            <input type="password" name="password" value="password123" class="w-full text-xs p-2.5 border border-slate-300 rounded-lg" required>
+            <input type="password" name="password" placeholder="Min 8 characters" minlength="8" class="w-full text-xs p-2.5 border border-slate-300 rounded-lg" required>
           </div>
         </div>
 

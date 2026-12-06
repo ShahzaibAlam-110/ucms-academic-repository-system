@@ -818,6 +818,7 @@ $bookmarks = [
       </div>
     </div>
 
+    <?php require __DIR__ . '/../includes/search_panel.php'; ?>
   </main>
 
   <!-- =========================================================================
@@ -919,12 +920,22 @@ $bookmarks = [
 
         <!-- Password Change Section -->
         <form id="student-modal-password-form" class="space-y-3 pt-2 border-t border-slate-200">
+          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
           <div class="font-black text-slate-900 text-xs">Update Account Password</div>
           <div>
-            <label class="block text-slate-600 font-bold mb-1 text-[11px]">New Password</label>
-            <input type="password" id="modal-new-pwd" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl" placeholder="Minimum 6 characters" required minlength="6">
+            <label class="block text-slate-600 font-bold mb-1 text-[11px]">Current Password *</label>
+            <input type="password" id="modal-current-pwd" name="current_password" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl" placeholder="Enter your current password" required>
           </div>
-          <button type="submit" class="w-full py-2 bg-blue-900 text-white rounded-xl font-bold">Update Password</button>
+          <div>
+            <label class="block text-slate-600 font-bold mb-1 text-[11px]">New Password *</label>
+            <input type="password" id="modal-new-pwd" name="new_password" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl" placeholder="Minimum 8 characters" required minlength="8">
+          </div>
+          <div>
+            <label class="block text-slate-600 font-bold mb-1 text-[11px]">Confirm New Password *</label>
+            <input type="password" id="modal-confirm-pwd" name="confirm_password" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl" placeholder="Re-enter new password" required minlength="8">
+          </div>
+          <div id="student-pwd-feedback" class="hidden p-2.5 rounded-xl text-[11px] font-bold"></div>
+          <button type="submit" class="w-full py-2 bg-blue-900 hover:bg-blue-950 text-white rounded-xl font-bold cursor-pointer">Update Password</button>
         </form>
       </div>
     </div>
@@ -1069,24 +1080,46 @@ $bookmarks = [
     // Handle Password Change in Modal
     document.getElementById('student-modal-password-form').addEventListener('submit', function(e) {
       e.preventDefault();
+      const curPwd = document.getElementById('modal-current-pwd').value;
       const newPwd = document.getElementById('modal-new-pwd').value;
-      const formData = new FormData();
-      formData.append('current_password', 'password123');
-      formData.append('new_password', newPwd);
-      formData.append('confirm_password', newPwd);
+      const confPwd = document.getElementById('modal-confirm-pwd').value;
+      const fb = document.getElementById('student-pwd-feedback');
+
+      if (newPwd !== confPwd) {
+        fb.className = 'p-2.5 rounded-xl text-[11px] font-bold bg-red-50 text-red-800 border border-red-200';
+        fb.textContent = 'New password and confirmation do not match.';
+        fb.classList.remove('hidden');
+        return;
+      }
+
+      const formData = new FormData(this);
+      formData.set('current_password', curPwd);
+      formData.set('new_password', newPwd);
+      formData.set('confirm_password', confPwd);
 
       fetch('change_password.php', {
         method: 'POST',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
         body: formData
       })
       .then(res => res.json())
       .then(data => {
-        alert(data.message || 'Password successfully updated.');
-        closeStudentProfileModal();
+        if (data.success) {
+          fb.className = 'p-2.5 rounded-xl text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200';
+          fb.textContent = data.message || 'Password updated successfully.';
+          fb.classList.remove('hidden');
+          this.reset();
+          setTimeout(() => closeStudentProfileModal(), 1200);
+        } else {
+          fb.className = 'p-2.5 rounded-xl text-[11px] font-bold bg-red-50 text-red-800 border border-red-200';
+          fb.textContent = data.message || 'Password verification failed.';
+          fb.classList.remove('hidden');
+        }
       })
-      .catch(err => {
-        alert('Password update executed.');
-        closeStudentProfileModal();
+      .catch(() => {
+        fb.className = 'p-2.5 rounded-xl text-[11px] font-bold bg-red-50 text-red-800 border border-red-200';
+        fb.textContent = 'Network error updating password.';
+        fb.classList.remove('hidden');
       });
     });
   </script>

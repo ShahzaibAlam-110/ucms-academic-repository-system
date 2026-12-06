@@ -25,6 +25,7 @@ $pdo    = Database::getConnection();
 
 // State-changing requests must verify CSRF token
 $stateChangingActions = [
+    'mark_notification_read', 'mark_all_notifications_read', 'mark_read',
     'submit_report', 'update_report_status', 'upload_handout', 'delete_handout',
     'allocate_course', 'add_timetable', 'delete_timetable', 'promote_cohort',
     'upgrade_single_student', 'create_user', 'update_user', 'delete_user',
@@ -245,9 +246,9 @@ try {
                 throw new Exception('Student issue report record not found.');
             }
 
-            // HOD boundary validation: strictly restricted to their department
-            if ($user['role'] === 'hod' && $report['department_id'] != $user['department_id']) {
-                throw new Exception('HOD authority is strictly restricted to scholars within their department.');
+            // HOD & Teacher boundary validation: strictly restricted to their department
+            if (($user['role'] === 'hod' || $user['role'] === 'teacher') && (int)$report['department_id'] !== (int)$user['department_id']) {
+                throw new Exception('Departmental boundary violation: You can only manage inquiries within your own department.');
             }
 
             $up = $pdo->prepare("
@@ -306,7 +307,20 @@ try {
                 throw new Exception('Course, title, and valid due date are required.');
             }
 
-            // Verify teacher is assigned to this course (or is HOD/Admin)
+            // Fetch course info first for authorization
+            $cInfo = $pdo->prepare("SELECT code, title, department_id FROM courses WHERE id = :cid LIMIT 1");
+            $cInfo->execute([':cid' => $courseId]);
+            $cRow = $cInfo->fetch();
+
+            if (!$cRow) {
+                throw new Exception('Selected course does not exist.');
+            }
+
+            if ($user['role'] === 'hod' && (int)$cRow['department_id'] !== (int)$user['department_id']) {
+                throw new Exception('HOD authority is strictly restricted to courses within your own department.');
+            }
+
+            // Verify teacher is assigned to this course
             if ($user['role'] === 'teacher') {
                 $allocCheck = $pdo->prepare("SELECT id FROM course_allocations WHERE course_id = :cid AND faculty_id = :fid LIMIT 1");
                 $allocCheck->execute([':cid' => $courseId, ':fid' => $user['id']]);
@@ -328,11 +342,6 @@ try {
                 ':due_time' => $dueTime
             ]);
             $asgId = (int)$pdo->lastInsertId();
-
-            // Fetch course info
-            $cInfo = $pdo->prepare("SELECT code, title, department_id FROM courses WHERE id = :cid LIMIT 1");
-            $cInfo->execute([':cid' => $courseId]);
-            $cRow = $cInfo->fetch();
 
             // Broadcast In-App Notification to enrolled cohort
             dispatchNotification(
@@ -361,7 +370,7 @@ try {
                 throw new Exception('Unauthorized.');
             }
 
-            $asgId   = (int)($_POST['id'] ?? 0);
+            $asgId   = (int)($_POST['deadline_id'] ?? $_POST['id'] ?? 0);
             $title   = trim($_POST['title'] ?? '');
             $desc    = trim($_POST['description'] ?? '');
             $dueDate = trim($_POST['due_date'] ?? '');
@@ -371,7 +380,7 @@ try {
                 throw new Exception('Missing required assignment deadline parameters.');
             }
 
-            // Verify ownership
+            // Verify ownership & department boundary
             $chk = $pdo->prepare("SELECT a.*, c.code, c.department_id FROM assignment_deadlines a JOIN courses c ON a.course_id = c.id WHERE a.id = :id LIMIT 1");
             $chk->execute([':id' => $asgId]);
             $asg = $chk->fetch();
@@ -380,8 +389,11 @@ try {
                 throw new Exception('Assignment deadline record not found.');
             }
 
-            if ($user['role'] === 'teacher' && $asg['faculty_id'] != $user['id']) {
+            if ($user['role'] === 'teacher' && (int)$asg['faculty_id'] !== (int)$user['id']) {
                 throw new Exception('Unauthorized: You can only modify deadlines you created.');
+            }
+            if ($user['role'] === 'hod' && (int)$asg['department_id'] !== (int)$user['department_id']) {
+                throw new Exception('HOD authority is strictly restricted to your own department.');
             }
 
             $up = $pdo->prepare("
@@ -420,8 +432,8 @@ try {
                 throw new Exception('Unauthorized.');
             }
 
-            $asgId = (int)($_POST['id'] ?? 0);
-            $chk = $pdo->prepare("SELECT a.*, c.code FROM assignment_deadlines a JOIN courses c ON a.course_id = c.id WHERE a.id = :id LIMIT 1");
+            $asgId = (int)($_POST['deadline_id'] ?? $_POST['id'] ?? 0);
+            $chk = $pdo->prepare("SELECT a.*, c.code, c.department_id FROM assignment_deadlines a JOIN courses c ON a.course_id = c.id WHERE a.id = :id LIMIT 1");
             $chk->execute([':id' => $asgId]);
             $asg = $chk->fetch();
 
@@ -429,8 +441,11 @@ try {
                 throw new Exception('Deadline record not found.');
             }
 
-            if ($user['role'] === 'teacher' && $asg['faculty_id'] != $user['id']) {
+            if ($user['role'] === 'teacher' && (int)$asg['faculty_id'] !== (int)$user['id']) {
                 throw new Exception('Unauthorized to delete this record.');
+            }
+            if ($user['role'] === 'hod' && (int)$asg['department_id'] !== (int)$user['department_id']) {
+                throw new Exception('HOD authority is strictly restricted to your own department.');
             }
 
             $pdo->prepare("DELETE FROM assignment_deadlines WHERE id = :id")->execute([':id' => $asgId]);
@@ -459,6 +474,17 @@ try {
                 throw new Exception('Course, quiz title, and date are required.');
             }
 
+            $cInfo = $pdo->prepare("SELECT code, title, department_id FROM courses WHERE id = :cid LIMIT 1");
+            $cInfo->execute([':cid' => $courseId]);
+            $cRow = $cInfo->fetch();
+
+            if (!$cRow) {
+                throw new Exception('Selected course does not exist.');
+            }
+            if ($user['role'] === 'hod' && (int)$cRow['department_id'] !== (int)$user['department_id']) {
+                throw new Exception('HOD authority is strictly restricted to courses within your own department.');
+            }
+
             if ($user['role'] === 'teacher') {
                 $allocCheck = $pdo->prepare("SELECT id FROM course_allocations WHERE course_id = :cid AND faculty_id = :fid LIMIT 1");
                 $allocCheck->execute([':cid' => $courseId, ':fid' => $user['id']]);
@@ -482,10 +508,6 @@ try {
                 ':dur'   => max(10, $duration)
             ]);
             $quizId = (int)$pdo->lastInsertId();
-
-            $cInfo = $pdo->prepare("SELECT code, title, department_id FROM courses WHERE id = :cid LIMIT 1");
-            $cInfo->execute([':cid' => $courseId]);
-            $cRow = $cInfo->fetch();
 
             // Broadcast In-App Notification
             dispatchNotification(
@@ -514,7 +536,7 @@ try {
                 throw new Exception('Unauthorized.');
             }
 
-            $quizId   = (int)($_POST['id'] ?? 0);
+            $quizId   = (int)($_POST['quiz_id'] ?? $_POST['id'] ?? 0);
             $title    = trim($_POST['title'] ?? '');
             $desc     = trim($_POST['description'] ?? '');
             $quizDate = trim($_POST['quiz_date'] ?? '');
@@ -534,8 +556,11 @@ try {
                 throw new Exception('Quiz deadline not found.');
             }
 
-            if ($user['role'] === 'teacher' && $quiz['faculty_id'] != $user['id']) {
+            if ($user['role'] === 'teacher' && (int)$quiz['faculty_id'] !== (int)$user['id']) {
                 throw new Exception('Unauthorized to edit this quiz deadline.');
+            }
+            if ($user['role'] === 'hod' && (int)$quiz['department_id'] !== (int)$user['department_id']) {
+                throw new Exception('HOD authority is strictly restricted to your own department.');
             }
 
             $up = $pdo->prepare("
@@ -576,8 +601,8 @@ try {
                 throw new Exception('Unauthorized.');
             }
 
-            $quizId = (int)($_POST['id'] ?? 0);
-            $chk = $pdo->prepare("SELECT q.*, c.code FROM quiz_deadlines q JOIN courses c ON q.course_id = c.id WHERE q.id = :id LIMIT 1");
+            $quizId = (int)($_POST['quiz_id'] ?? $_POST['id'] ?? 0);
+            $chk = $pdo->prepare("SELECT q.*, c.code, c.department_id FROM quiz_deadlines q JOIN courses c ON q.course_id = c.id WHERE q.id = :id LIMIT 1");
             $chk->execute([':id' => $quizId]);
             $quiz = $chk->fetch();
 
@@ -585,8 +610,11 @@ try {
                 throw new Exception('Quiz deadline not found.');
             }
 
-            if ($user['role'] === 'teacher' && $quiz['faculty_id'] != $user['id']) {
+            if ($user['role'] === 'teacher' && (int)$quiz['faculty_id'] !== (int)$user['id']) {
                 throw new Exception('Unauthorized to delete this quiz.');
+            }
+            if ($user['role'] === 'hod' && (int)$quiz['department_id'] !== (int)$user['department_id']) {
+                throw new Exception('HOD authority is strictly restricted to your own department.');
             }
 
             $pdo->prepare("DELETE FROM quiz_deadlines WHERE id = :id")->execute([':id' => $quizId]);
@@ -867,15 +895,65 @@ try {
             $handoutId  = (int)($_POST['handout_id'] ?? 0);
             $reason     = trim($_POST['replacement_reason'] ?? '');
             $fileName   = 'UCMS_' . time() . '.pdf';
+            $fileSizeStr = '1.0 MB';
 
-            // Check if actual file was uploaded via $_FILES['file']
-            if (isset($_FILES['file']) && $_FILES['file']['error'] === UPLOAD_ERR_OK) {
-                $upFile = $_FILES['file'];
+            // Authorization check BEFORE file processing
+            if ($handoutId > 0) {
+                $authStmt = $pdo->prepare("SELECT h.*, c.department_id FROM handouts h JOIN courses c ON h.course_id = c.id WHERE h.id = :id LIMIT 1");
+                $authStmt->execute([':id' => $handoutId]);
+                $authRow = $authStmt->fetch();
+                if (!$authRow) {
+                    throw new Exception('Handout record not found for version update.');
+                }
+                if ($user['role'] === 'teacher' && (int)$authRow['uploaded_by'] !== (int)$user['id']) {
+                    throw new Exception('Unauthorized: You can only update handouts you uploaded.');
+                }
+                if ($user['role'] === 'hod' && (int)$authRow['department_id'] !== (int)$user['department_id']) {
+                    throw new Exception('HOD authority is strictly restricted to your own department.');
+                }
+            } else {
+                if ($courseId <= 0 || empty($title)) {
+                    throw new Exception('Course and resource title are required.');
+                }
+                $cAuthStmt = $pdo->prepare("SELECT department_id FROM courses WHERE id = :cid LIMIT 1");
+                $cAuthStmt->execute([':cid' => $courseId]);
+                $cAuth = $cAuthStmt->fetch();
+                if (!$cAuth) {
+                    throw new Exception('Selected course does not exist.');
+                }
+                if ($user['role'] === 'hod' && (int)$cAuth['department_id'] !== (int)$user['department_id']) {
+                    throw new Exception('HOD authority is strictly restricted to courses in your own department.');
+                }
+                if ($user['role'] === 'teacher') {
+                    $tAlloc = $pdo->prepare("SELECT id FROM course_allocations WHERE course_id = :cid AND faculty_id = :fid LIMIT 1");
+                    $tAlloc->execute([':cid' => $courseId, ':fid' => $user['id']]);
+                    if (!$tAlloc->fetch()) {
+                        throw new Exception('Unauthorized: You can only upload handouts for courses assigned to you.');
+                    }
+                }
+            }
+
+            // Check if actual file was uploaded via $_FILES['file'] or $_FILES['handout_file']
+            $upFile = $_FILES['file'] ?? $_FILES['handout_file'] ?? null;
+            if ($upFile && $upFile['error'] === UPLOAD_ERR_OK) {
+                if (!is_uploaded_file($upFile['tmp_name'])) {
+                    throw new Exception('Invalid upload origin detected.');
+                }
+                if ($upFile['size'] > 25 * 1024 * 1024) {
+                    throw new Exception('File exceeds the maximum allowed size of 25 MB.');
+                }
+
                 $ext = strtolower(pathinfo($upFile['name'], PATHINFO_EXTENSION));
-
-                $allowedDocExts = ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'txt'];
-                if (!in_array($ext, $allowedDocExts, true)) {
-                    throw new Exception('Invalid document extension. Allowed: PDF, DOC, DOCX, PPT, PPTX.');
+                $allowedMimeMap = [
+                    'pdf'  => ['application/pdf'],
+                    'doc'  => ['application/msword'],
+                    'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip'],
+                    'ppt'  => ['application/vnd.ms-powerpoint'],
+                    'pptx' => ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/zip'],
+                    'txt'  => ['text/plain'],
+                ];
+                if (!isset($allowedMimeMap[$ext])) {
+                    throw new Exception('Invalid document extension. Allowed: PDF, DOC, DOCX, PPT, PPTX, TXT.');
                 }
 
                 // Verify real MIME type using PHP fileinfo
@@ -883,19 +961,25 @@ try {
                 $mime = finfo_file($finfo, $upFile['tmp_name']);
                 finfo_close($finfo);
 
+                if (!in_array($mime, $allowedMimeMap[$ext], true)) {
+                    throw new Exception("File MIME type ({$mime}) does not match extension .{$ext}.");
+                }
+
                 $targetDir = __DIR__ . '/uploads/documents';
                 if (!is_dir($targetDir)) {
-                    mkdir($targetDir, 0755, true);
+                    mkdir($targetDir, 0750, true);
                 }
 
-                $cleanBase = preg_replace('/[^a-zA-Z0-9_\-]/', '_', pathinfo($upFile['name'], PATHINFO_FILENAME));
-                $safeName  = time() . '_' . bin2hex(random_bytes(4)) . '_' . $cleanBase . '.' . $ext;
+                $safeName  = time() . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
                 $destPath  = $targetDir . '/' . $safeName;
 
-                if (move_uploaded_file($upFile['tmp_name'], $destPath)) {
-                    chmod($destPath, 0644);
-                    $fileName = $safeName;
+                if (!move_uploaded_file($upFile['tmp_name'], $destPath)) {
+                    throw new Exception('Failed to store uploaded file securely.');
                 }
+                chmod($destPath, 0640);
+                $fileName = $safeName;
+                $bytes = (int)$upFile['size'];
+                $fileSizeStr = $bytes >= 1048576 ? round($bytes / 1048576, 2) . ' MB' : max(1, round($bytes / 1024)) . ' KB';
             }
 
             if ($handoutId > 0) {
@@ -951,13 +1035,14 @@ try {
 
                 $ins = $pdo->prepare("
                     INSERT INTO handouts (course_id, uploaded_by, title, file_name, file_size, category, week_number, current_version, created_at)
-                    VALUES (:cid, :uid, :title, :fname, '2.8 MB', :cat, :week, 1, NOW())
+                    VALUES (:cid, :uid, :title, :fname, :fsize, :cat, :week, 1, NOW())
                 ");
                 $ins->execute([
                     ':cid'   => $courseId,
                     ':uid'   => $user['id'],
                     ':title' => $title,
                     ':fname' => $fileName,
+                    ':fsize' => $fileSizeStr,
                     ':cat'   => $category,
                     ':week'  => $weekNum
                 ]);
@@ -978,7 +1063,7 @@ try {
             }
 
             $handoutId = (int)($_POST['id'] ?? 0);
-            $chk = $pdo->prepare("SELECT * FROM handouts WHERE id = :id LIMIT 1");
+            $chk = $pdo->prepare("SELECT h.*, c.department_id FROM handouts h JOIN courses c ON h.course_id = c.id WHERE h.id = :id LIMIT 1");
             $chk->execute([':id' => $handoutId]);
             $h = $chk->fetch();
 
@@ -986,8 +1071,11 @@ try {
                 throw new Exception('Handout record not found.');
             }
 
-            if ($user['role'] === 'teacher' && $h['uploaded_by'] != $user['id']) {
+            if ($user['role'] === 'teacher' && (int)$h['uploaded_by'] !== (int)$user['id']) {
                 throw new Exception('Unauthorized to delete this handout.');
+            }
+            if ($user['role'] === 'hod' && (int)$h['department_id'] !== (int)$user['department_id']) {
+                throw new Exception('HOD authority is strictly restricted to your own department.');
             }
 
             $pdo->prepare("DELETE FROM handouts WHERE id = :id")->execute([':id' => $handoutId]);
@@ -1013,6 +1101,17 @@ try {
 
             if (empty($timeslot) || empty($room) || $courseId <= 0 || $facultyId <= 0) {
                 throw new Exception('All timetable parameters (course, faculty, day, timeslot, venue) are required.');
+            }
+
+            // Verify course exists & HOD department boundary
+            $cChk = $pdo->prepare("SELECT department_id FROM courses WHERE id = :cid LIMIT 1");
+            $cChk->execute([':cid' => $courseId]);
+            $cRow = $cChk->fetch();
+            if (!$cRow) {
+                throw new Exception('Selected course does not exist.');
+            }
+            if ($user['role'] === 'hod' && (int)$cRow['department_id'] !== (int)$user['department_id']) {
+                throw new Exception('HOD authority is strictly restricted to scheduling courses within your own department.');
             }
 
             // 1. Check Teacher Double-Booking Clash
@@ -1090,12 +1189,16 @@ try {
             }
 
             $ttId = (int)($_POST['id'] ?? 0);
-            $chk = $pdo->prepare("SELECT t.*, c.code FROM timetables t JOIN courses c ON t.course_id = c.id WHERE t.id = :id LIMIT 1");
+            $chk = $pdo->prepare("SELECT t.*, c.code, c.department_id FROM timetables t JOIN courses c ON t.course_id = c.id WHERE t.id = :id LIMIT 1");
             $chk->execute([':id' => $ttId]);
             $tt = $chk->fetch();
 
             if (!$tt) {
                 throw new Exception('Timetable slot not found.');
+            }
+
+            if ($user['role'] === 'hod' && (int)$tt['department_id'] !== (int)$user['department_id']) {
+                throw new Exception('HOD authority is strictly restricted to your own department.');
             }
 
             $pdo->prepare("DELETE FROM timetables WHERE id = :id")->execute([':id' => $ttId]);
@@ -1158,22 +1261,32 @@ try {
         // ADMIN: USER MANAGEMENT (CREATE, UPDATE, STATUS, COHORT PROMOTION)
         // =============================================================
         case 'create_user':
-            if ($user['role'] !== 'admin') {
-                throw new Exception('Unauthorized: Master Administrator authorization required.');
+            if ($user['role'] !== 'admin' && $user['role'] !== 'hod') {
+                throw new Exception('Unauthorized: Administrator or HOD authorization required.');
             }
 
             $username = trim($_POST['username'] ?? '');
             $email    = trim(filter_var($_POST['email'] ?? '', FILTER_SANITIZE_EMAIL));
             $fullName = trim($_POST['full_name'] ?? '');
-            $newRole  = trim($_POST['role'] ?? 'student');
+            $newRole  = trim($_POST['role'] ?? ($user['role'] === 'hod' ? 'teacher' : 'student'));
             $deptId   = !empty($_POST['department_id']) ? (int)$_POST['department_id'] : null;
             $semester = !empty($_POST['semester']) ? (int)$_POST['semester'] : null;
             $rollNum  = trim($_POST['roll_number'] ?? '');
             $design   = trim($_POST['designation'] ?? '');
-            $password = trim($_POST['password'] ?? 'password123');
+            $password = trim($_POST['password'] ?? '');
+
+            // HOD can only create teacher accounts within their own department
+            if ($user['role'] === 'hod') {
+                $newRole = 'teacher';
+                $deptId = (int)$user['department_id'];
+            }
 
             if (empty($username) || empty($email) || empty($fullName)) {
                 throw new Exception('Username, email address, and full name are required.');
+            }
+
+            if (strlen($password) < 8) {
+                throw new Exception('Initial account password must be at least 8 characters long.');
             }
 
             if (!in_array($newRole, ['student', 'teacher', 'hod', 'admin'], true)) {
@@ -1362,6 +1475,361 @@ try {
             logAudit($pdo, $user['id'], 'CMS_UPDATE', 'Public institutional website CMS settings updated.');
 
             echo json_encode(['success' => true, 'message' => 'Institutional website CMS parameters updated live.']);
+            break;
+
+        // =============================================================
+        // UNIFIED SERVER-SIDE SEARCH, FILTERING & PAGINATION ENGINE
+        // =============================================================
+        case 'search_records':
+            $role    = $user['role'];
+            $uid     = (int)$user['id'];
+            $userDid = (int)($user['department_id'] ?? 0);
+            $userSem = (int)($user['semester'] ?? 0);
+
+            $scope          = trim($_GET['scope'] ?? $_POST['scope'] ?? 'handouts');
+            $q              = trim($_GET['q'] ?? $_POST['q'] ?? '');
+            $filterDept     = (int)($_GET['department_id'] ?? $_POST['department_id'] ?? 0);
+            $filterCourse   = (int)($_GET['course_id'] ?? $_POST['course_id'] ?? 0);
+            $filterSem      = (int)($_GET['semester'] ?? $_POST['semester'] ?? 0);
+            $filterRole     = trim($_GET['role'] ?? $_POST['role'] ?? '');
+            $filterStatus   = trim($_GET['status'] ?? $_POST['status'] ?? '');
+            $filterCategory = trim($_GET['category'] ?? $_POST['category'] ?? '');
+            $dateFrom       = trim($_GET['date_from'] ?? $_POST['date_from'] ?? '');
+            $dateTo         = trim($_GET['date_to'] ?? $_POST['date_to'] ?? '');
+            $deadlineStatus = trim($_GET['deadline_status'] ?? $_POST['deadline_status'] ?? '');
+            $readStatus     = trim($_GET['read_status'] ?? $_POST['read_status'] ?? '');
+
+            $page    = max(1, (int)($_GET['page'] ?? $_POST['page'] ?? 1));
+            $perPage = min(50, max(5, (int)($_GET['per_page'] ?? $_POST['per_page'] ?? 10)));
+            $offset  = ($page - 1) * $perPage;
+
+            // Role-based scope authorization
+            $allowedScopesByRole = [
+                'student' => ['courses', 'handouts', 'announcements', 'assignment_deadlines', 'quiz_deadlines', 'timetables', 'notifications'],
+                'teacher' => ['courses', 'handouts', 'announcements', 'assignment_deadlines', 'quiz_deadlines', 'timetables', 'inquiries', 'notifications'],
+                'hod'     => ['faculty', 'students', 'courses', 'handouts', 'announcements', 'assignment_deadlines', 'quiz_deadlines', 'timetables', 'inquiries', 'notifications', 'audit_logs'],
+                'admin'   => ['users', 'faculty', 'students', 'departments', 'courses', 'handouts', 'announcements', 'assignment_deadlines', 'quiz_deadlines', 'timetables', 'inquiries', 'notifications', 'audit_logs'],
+            ];
+
+            if (!in_array($scope, $allowedScopesByRole[$role] ?? [], true)) {
+                throw new Exception('Unauthorized search scope for your role.');
+            }
+
+            $where  = ['1=1'];
+            $params = [];
+            $likeQ  = '%' . $q . '%';
+
+            if ($scope === 'courses') {
+                $fromSql = "FROM courses c LEFT JOIN departments d ON c.department_id = d.id LEFT JOIN course_allocations ca ON c.id = ca.course_id LEFT JOIN users u ON ca.faculty_id = u.id";
+                $selectSql = "SELECT c.id, c.code, c.title, c.credit_hours, c.semester, d.name AS department_name, u.full_name AS instructor_name";
+                $orderSql = "ORDER BY c.semester ASC, c.code ASC";
+                if ($role === 'student') {
+                    $where[] = "c.department_id = :udid AND c.semester = :usem";
+                    $params[':udid'] = $userDid;
+                    $params[':usem'] = $userSem;
+                } elseif ($role === 'teacher') {
+                    $where[] = "ca.faculty_id = :uid";
+                    $params[':uid'] = $uid;
+                } elseif ($role === 'hod') {
+                    $where[] = "c.department_id = :udid";
+                    $params[':udid'] = $userDid;
+                } elseif ($filterDept > 0) {
+                    $where[] = "c.department_id = :fdid";
+                    $params[':fdid'] = $filterDept;
+                }
+                if ($filterSem > 0 && $role !== 'student') {
+                    $where[] = "c.semester = :fsem";
+                    $params[':fsem'] = $filterSem;
+                }
+                if ($q !== '') {
+                    $where[] = "(c.code LIKE :q1 OR c.title LIKE :q2 OR u.full_name LIKE :q3)";
+                    $params[':q1'] = $likeQ; $params[':q2'] = $likeQ; $params[':q3'] = $likeQ;
+                }
+            } elseif ($scope === 'handouts') {
+                $fromSql = "FROM handouts h JOIN courses c ON h.course_id = c.id LEFT JOIN users u ON h.uploaded_by = u.id";
+                $selectSql = "SELECT h.id, h.title, h.category, h.week_number, h.current_version, h.file_size, h.created_at, c.code AS course_code, c.title AS course_title, c.semester, u.full_name AS uploaded_by_name";
+                $orderSql = "ORDER BY h.created_at DESC";
+                if ($role === 'student') {
+                    $where[] = "c.department_id = :udid AND c.semester = :usem";
+                    $params[':udid'] = $userDid; $params[':usem'] = $userSem;
+                } elseif ($role === 'teacher') {
+                    $where[] = "EXISTS (SELECT 1 FROM course_allocations ca WHERE ca.course_id = c.id AND ca.faculty_id = :uid)";
+                    $params[':uid'] = $uid;
+                } elseif ($role === 'hod') {
+                    $where[] = "c.department_id = :udid";
+                    $params[':udid'] = $userDid;
+                } elseif ($filterDept > 0) {
+                    $where[] = "c.department_id = :fdid";
+                    $params[':fdid'] = $filterDept;
+                }
+                if ($filterCourse > 0) {
+                    $where[] = "h.course_id = :fcid";
+                    $params[':fcid'] = $filterCourse;
+                }
+                if ($filterCategory !== '') {
+                    $where[] = "h.category = :fcat";
+                    $params[':fcat'] = $filterCategory;
+                }
+                if ($q !== '') {
+                    $where[] = "(h.title LIKE :q1 OR c.code LIKE :q2 OR c.title LIKE :q3)";
+                    $params[':q1'] = $likeQ; $params[':q2'] = $likeQ; $params[':q3'] = $likeQ;
+                }
+            } elseif ($scope === 'announcements') {
+                $fromSql = "FROM announcements a LEFT JOIN users u ON a.author_id = u.id";
+                $selectSql = "SELECT a.id, a.title, a.content, a.audience, a.priority, a.expires_at, a.attachment_name, a.attachment_type, a.created_at, u.full_name AS author_name";
+                $orderSql = "ORDER BY a.created_at DESC";
+                if ($role === 'student') {
+                    $where[] = "a.audience IN ('all','students','cs_only','department','course') AND (a.department_id IS NULL OR a.department_id = :udid) AND (a.expires_at IS NULL OR a.expires_at >= CURDATE())";
+                    $params[':udid'] = $userDid;
+                } elseif ($role === 'teacher' || $role === 'hod') {
+                    $where[] = "(a.department_id IS NULL OR a.department_id = :udid)";
+                    $params[':udid'] = $userDid;
+                } elseif ($filterDept > 0) {
+                    $where[] = "a.department_id = :fdid";
+                    $params[':fdid'] = $filterDept;
+                }
+                if ($filterCategory !== '') {
+                    $where[] = "a.priority = :fpri";
+                    $params[':fpri'] = $filterCategory;
+                }
+                if ($dateFrom !== '') {
+                    $where[] = "DATE(a.created_at) >= :df";
+                    $params[':df'] = $dateFrom;
+                }
+                if ($dateTo !== '') {
+                    $where[] = "DATE(a.created_at) <= :dt";
+                    $params[':dt'] = $dateTo;
+                }
+                if ($q !== '') {
+                    $where[] = "(a.title LIKE :q1 OR a.content LIKE :q2)";
+                    $params[':q1'] = $likeQ; $params[':q2'] = $likeQ;
+                }
+            } elseif ($scope === 'assignment_deadlines') {
+                $fromSql = "FROM assignment_deadlines a JOIN courses c ON a.course_id = c.id LEFT JOIN users u ON a.faculty_id = u.id";
+                $selectSql = "SELECT a.id, a.title, a.description, a.due_date, a.due_time, c.code AS course_code, c.title AS course_title, u.full_name AS instructor_name";
+                $orderSql = "ORDER BY a.due_date ASC, a.due_time ASC";
+                if ($role === 'student') {
+                    $where[] = "c.department_id = :udid AND c.semester = :usem";
+                    $params[':udid'] = $userDid; $params[':usem'] = $userSem;
+                } elseif ($role === 'teacher') {
+                    $where[] = "a.faculty_id = :uid";
+                    $params[':uid'] = $uid;
+                } elseif ($role === 'hod') {
+                    $where[] = "c.department_id = :udid";
+                    $params[':udid'] = $userDid;
+                } elseif ($filterDept > 0) {
+                    $where[] = "c.department_id = :fdid";
+                    $params[':fdid'] = $filterDept;
+                }
+                if ($filterCourse > 0) {
+                    $where[] = "a.course_id = :fcid";
+                    $params[':fcid'] = $filterCourse;
+                }
+                if ($deadlineStatus === 'upcoming') {
+                    $where[] = "a.due_date >= CURDATE()";
+                } elseif ($deadlineStatus === 'past') {
+                    $where[] = "a.due_date < CURDATE()";
+                }
+                if ($dateFrom !== '') {
+                    $where[] = "a.due_date >= :df"; $params[':df'] = $dateFrom;
+                }
+                if ($dateTo !== '') {
+                    $where[] = "a.due_date <= :dt"; $params[':dt'] = $dateTo;
+                }
+                if ($q !== '') {
+                    $where[] = "(a.title LIKE :q1 OR a.description LIKE :q2 OR c.code LIKE :q3)";
+                    $params[':q1'] = $likeQ; $params[':q2'] = $likeQ; $params[':q3'] = $likeQ;
+                }
+            } elseif ($scope === 'quiz_deadlines') {
+                $fromSql = "FROM quiz_deadlines qz JOIN courses c ON qz.course_id = c.id LEFT JOIN users u ON qz.faculty_id = u.id";
+                $selectSql = "SELECT qz.id, qz.title, qz.description, qz.quiz_date, qz.quiz_time, qz.room, qz.duration_minutes, c.code AS course_code, c.title AS course_title, u.full_name AS instructor_name";
+                $orderSql = "ORDER BY qz.quiz_date ASC, qz.quiz_time ASC";
+                if ($role === 'student') {
+                    $where[] = "c.department_id = :udid AND c.semester = :usem";
+                    $params[':udid'] = $userDid; $params[':usem'] = $userSem;
+                } elseif ($role === 'teacher') {
+                    $where[] = "qz.faculty_id = :uid";
+                    $params[':uid'] = $uid;
+                } elseif ($role === 'hod') {
+                    $where[] = "c.department_id = :udid";
+                    $params[':udid'] = $userDid;
+                } elseif ($filterDept > 0) {
+                    $where[] = "c.department_id = :fdid";
+                    $params[':fdid'] = $filterDept;
+                }
+                if ($filterCourse > 0) {
+                    $where[] = "qz.course_id = :fcid";
+                    $params[':fcid'] = $filterCourse;
+                }
+                if ($deadlineStatus === 'upcoming') {
+                    $where[] = "qz.quiz_date >= CURDATE()";
+                } elseif ($deadlineStatus === 'past') {
+                    $where[] = "qz.quiz_date < CURDATE()";
+                }
+                if ($dateFrom !== '') {
+                    $where[] = "qz.quiz_date >= :df"; $params[':df'] = $dateFrom;
+                }
+                if ($dateTo !== '') {
+                    $where[] = "qz.quiz_date <= :dt"; $params[':dt'] = $dateTo;
+                }
+                if ($q !== '') {
+                    $where[] = "(qz.title LIKE :q1 OR qz.description LIKE :q2 OR c.code LIKE :q3 OR qz.room LIKE :q4)";
+                    $params[':q1'] = $likeQ; $params[':q2'] = $likeQ; $params[':q3'] = $likeQ; $params[':q4'] = $likeQ;
+                }
+            } elseif ($scope === 'timetables') {
+                $fromSql = "FROM timetables t JOIN courses c ON t.course_id = c.id LEFT JOIN users u ON t.faculty_id = u.id";
+                $selectSql = "SELECT t.id, t.day_of_week, t.timeslot, t.room, t.section, c.code AS course_code, c.title AS course_title, c.semester, u.full_name AS instructor_name";
+                $orderSql = "ORDER BY FIELD(t.day_of_week, 'Mon','Tue','Wed','Thu','Fri'), t.timeslot ASC";
+                if ($role === 'student') {
+                    $where[] = "c.department_id = :udid AND c.semester = :usem";
+                    $params[':udid'] = $userDid; $params[':usem'] = $userSem;
+                } elseif ($role === 'teacher') {
+                    $where[] = "t.faculty_id = :uid";
+                    $params[':uid'] = $uid;
+                } elseif ($role === 'hod') {
+                    $where[] = "c.department_id = :udid";
+                    $params[':udid'] = $userDid;
+                } elseif ($filterDept > 0) {
+                    $where[] = "c.department_id = :fdid";
+                    $params[':fdid'] = $filterDept;
+                }
+                if ($filterCourse > 0) {
+                    $where[] = "t.course_id = :fcid"; $params[':fcid'] = $filterCourse;
+                }
+                if ($q !== '') {
+                    $where[] = "(c.code LIKE :q1 OR c.title LIKE :q2 OR t.room LIKE :q3 OR u.full_name LIKE :q4 OR t.day_of_week LIKE :q5)";
+                    $params[':q1'] = $likeQ; $params[':q2'] = $likeQ; $params[':q3'] = $likeQ; $params[':q4'] = $likeQ; $params[':q5'] = $likeQ;
+                }
+            } elseif ($scope === 'notifications') {
+                $fromSql = "FROM notifications n LEFT JOIN notification_reads nr ON n.id = nr.notification_id AND nr.user_id = :nuid";
+                $selectSql = "SELECT n.id, n.title, n.message, n.type, n.link_url, n.created_at, COALESCE(nr.id IS NOT NULL OR n.is_read = 1, 0) AS is_user_read";
+                $orderSql = "ORDER BY n.created_at DESC";
+                $params[':nuid'] = $uid;
+                $where[] = "((n.user_id = :uid2) OR (n.user_id IS NULL AND (n.role = 'all' OR n.role = :urole) AND (n.department_id IS NULL OR n.department_id = :udid)))";
+                $params[':uid2'] = $uid;
+                $params[':urole'] = $role;
+                $params[':udid'] = $userDid;
+                if ($readStatus === 'unread') {
+                    $where[] = "(nr.id IS NULL AND n.is_read = 0)";
+                } elseif ($readStatus === 'read') {
+                    $where[] = "(nr.id IS NOT NULL OR n.is_read = 1)";
+                }
+                if ($q !== '') {
+                    $where[] = "(n.title LIKE :q1 OR n.message LIKE :q2)";
+                    $params[':q1'] = $likeQ; $params[':q2'] = $likeQ;
+                }
+            } elseif ($scope === 'inquiries') {
+                $fromSql = "FROM student_reports sr JOIN users u ON sr.student_id = u.id LEFT JOIN departments d ON u.department_id = d.id";
+                $selectSql = "SELECT sr.id, sr.category, sr.subject, sr.description, sr.status, sr.admin_notes, sr.created_at, u.full_name AS student_name, u.roll_number, d.name AS department_name";
+                $orderSql = "ORDER BY sr.created_at DESC";
+                if ($role === 'teacher' || $role === 'hod') {
+                    $where[] = "u.department_id = :udid";
+                    $params[':udid'] = $userDid;
+                } elseif ($filterDept > 0) {
+                    $where[] = "u.department_id = :fdid";
+                    $params[':fdid'] = $filterDept;
+                }
+                if ($filterStatus !== '') {
+                    $where[] = "sr.status = :fst";
+                    $params[':fst'] = $filterStatus;
+                }
+                if ($dateFrom !== '') {
+                    $where[] = "DATE(sr.created_at) >= :df"; $params[':df'] = $dateFrom;
+                }
+                if ($dateTo !== '') {
+                    $where[] = "DATE(sr.created_at) <= :dt"; $params[':dt'] = $dateTo;
+                }
+                if ($q !== '') {
+                    $where[] = "(sr.subject LIKE :q1 OR sr.description LIKE :q2 OR u.full_name LIKE :q3 OR u.roll_number LIKE :q4)";
+                    $params[':q1'] = $likeQ; $params[':q2'] = $likeQ; $params[':q3'] = $likeQ; $params[':q4'] = $likeQ;
+                }
+            } elseif (in_array($scope, ['users', 'faculty', 'students'], true)) {
+                $fromSql = "FROM users u LEFT JOIN departments d ON u.department_id = d.id";
+                $selectSql = "SELECT u.id, u.username, u.full_name, u.email, u.role, u.semester, u.roll_number, u.institutional_id, u.designation, u.status, d.name AS department_name";
+                $orderSql = "ORDER BY FIELD(u.role, 'admin','hod','teacher','student'), u.full_name ASC";
+                if ($scope === 'faculty') {
+                    $where[] = "u.role IN ('teacher','hod')";
+                } elseif ($scope === 'students') {
+                    $where[] = "u.role = 'student'";
+                } elseif ($filterRole !== '') {
+                    $where[] = "u.role = :frole";
+                    $params[':frole'] = $filterRole;
+                }
+                if ($role === 'hod') {
+                    $where[] = "u.department_id = :udid";
+                    $params[':udid'] = $userDid;
+                } elseif ($filterDept > 0) {
+                    $where[] = "u.department_id = :fdid";
+                    $params[':fdid'] = $filterDept;
+                }
+                if ($filterSem > 0) {
+                    $where[] = "u.semester = :fsem";
+                    $params[':fsem'] = $filterSem;
+                }
+                if ($filterStatus !== '') {
+                    $where[] = "u.status = :fst";
+                    $params[':fst'] = $filterStatus;
+                }
+                if ($q !== '') {
+                    $where[] = "(u.full_name LIKE :q1 OR u.username LIKE :q2 OR u.email LIKE :q3 OR u.roll_number LIKE :q4)";
+                    $params[':q1'] = $likeQ; $params[':q2'] = $likeQ; $params[':q3'] = $likeQ; $params[':q4'] = $likeQ;
+                }
+            } elseif ($scope === 'departments') {
+                $fromSql = "FROM departments d";
+                $selectSql = "SELECT d.id, d.name, d.code, d.created_at";
+                $orderSql = "ORDER BY d.id ASC";
+                if ($q !== '') {
+                    $where[] = "(d.name LIKE :q1 OR d.code LIKE :q2)";
+                    $params[':q1'] = $likeQ; $params[':q2'] = $likeQ;
+                }
+            } elseif ($scope === 'audit_logs') {
+                $fromSql = "FROM audit_logs a LEFT JOIN users u ON a.user_id = u.id";
+                $selectSql = "SELECT a.id, a.action, a.details, a.ip_address, a.created_at, u.full_name, u.username, u.role";
+                $orderSql = "ORDER BY a.created_at DESC";
+                if ($role === 'hod') {
+                    $where[] = "u.department_id = :udid";
+                    $params[':udid'] = $userDid;
+                }
+                if ($filterCategory !== '') {
+                    $where[] = "a.action LIKE :fact";
+                    $params[':fact'] = '%' . $filterCategory . '%';
+                }
+                if ($dateFrom !== '') {
+                    $where[] = "DATE(a.created_at) >= :df"; $params[':df'] = $dateFrom;
+                }
+                if ($dateTo !== '') {
+                    $where[] = "DATE(a.created_at) <= :dt"; $params[':dt'] = $dateTo;
+                }
+                if ($q !== '') {
+                    $where[] = "(a.action LIKE :q1 OR a.details LIKE :q2 OR u.full_name LIKE :q3 OR a.ip_address LIKE :q4)";
+                    $params[':q1'] = $likeQ; $params[':q2'] = $likeQ; $params[':q3'] = $likeQ; $params[':q4'] = $likeQ;
+                }
+            }
+
+            $whereSql = implode(' AND ', $where);
+            $countStmt = $pdo->prepare("SELECT COUNT(*) {$fromSql} WHERE {$whereSql}");
+            $countStmt->execute($params);
+            $total = (int)$countStmt->fetchColumn();
+
+            $dataSql = "{$selectSql} {$fromSql} WHERE {$whereSql} {$orderSql} LIMIT :limit OFFSET :offset";
+            $dataStmt = $pdo->prepare($dataSql);
+            foreach ($params as $k => $v) {
+                $dataStmt->bindValue($k, $v);
+            }
+            $dataStmt->bindValue(':limit', $perPage, PDO::PARAM_INT);
+            $dataStmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+            $dataStmt->execute();
+            $items = $dataStmt->fetchAll();
+
+            echo json_encode([
+                'success'     => true,
+                'scope'       => $scope,
+                'items'       => $items,
+                'total'       => $total,
+                'page'        => $page,
+                'per_page'    => $perPage,
+                'total_pages' => max(1, (int)ceil($total / $perPage))
+            ]);
             break;
 
         default:

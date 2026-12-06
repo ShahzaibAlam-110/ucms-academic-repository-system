@@ -566,3 +566,112 @@ window.closeLightboxModal = function(e) {
     if (img) img.src = '';
   }
 };
+
+// =====================================================================
+// GLOBAL SERVER-SIDE SEARCH, FILTER & PAGINATION ENGINE (VANILLA JS)
+// =====================================================================
+let ucmsSearchState = { page: 1, totalPages: 1 };
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+window.ucmsRunSearch = async function(page = 1, evt = null) {
+  if (evt && evt.preventDefault) evt.preventDefault();
+  const scopeEl = document.getElementById('ucms-s-scope');
+  const qEl = document.getElementById('ucms-s-q');
+  const statusEl = document.getElementById('ucms-s-status');
+  const fromEl = document.getElementById('ucms-s-from');
+  const toEl = document.getElementById('ucms-s-to');
+  const deptEl = document.getElementById('ucms-s-dept');
+  const resultsEl = document.getElementById('ucms-search-results');
+  const countEl = document.getElementById('ucms-search-count');
+  const pagEl = document.getElementById('ucms-search-pagination');
+  if (!scopeEl || !resultsEl) return;
+
+  ucmsSearchState.page = page;
+  resultsEl.innerHTML = '<div class="py-4 text-center text-slate-500 font-bold">Searching authorized database records...</div>';
+
+  const params = new URLSearchParams();
+  params.set('action', 'search_records');
+  params.set('scope', scopeEl.value);
+  params.set('page', String(page));
+  params.set('per_page', '10');
+  if (qEl && qEl.value.trim()) params.set('q', qEl.value.trim());
+  if (fromEl && fromEl.value) params.set('date_from', fromEl.value);
+  if (toEl && toEl.value) params.set('date_to', toEl.value);
+  if (deptEl && deptEl.value && deptEl.value !== '0') params.set('department_id', deptEl.value);
+
+  const stVal = statusEl ? statusEl.value : '';
+  if (stVal === 'upcoming' || stVal === 'past') params.set('deadline_status', stVal);
+  else if (stVal === 'read' || stVal === 'unread') params.set('read_status', stVal);
+  else if (stVal) params.set('status', stVal);
+
+  try {
+    const res = await fetch('actions.php?' + params.toString(), { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+    const data = await res.json();
+    if (!data.success) {
+      resultsEl.innerHTML = `<div class="p-3 rounded-lg bg-red-50 text-red-700 font-bold">${escapeHtml(data.error || 'Search failed.')}</div>`;
+      if (pagEl) pagEl.classList.add('hidden');
+      return;
+    }
+
+    ucmsSearchState.totalPages = data.total_pages || 1;
+    if (countEl) countEl.textContent = `${data.total} record(s) found`;
+
+    if (!data.items || data.items.length === 0) {
+      resultsEl.innerHTML = '<div class="py-6 text-center text-slate-500 font-medium">No matching records found within your authorized scope.</div>';
+      if (pagEl) pagEl.classList.add('hidden');
+      return;
+    }
+
+    const rowsHtml = data.items.map(item => {
+      const title = item.title || item.full_name || item.subject || item.name || item.action || 'Record';
+      const sub = [
+        item.course_code || item.code || item.username || item.category || '',
+        item.department_name || '',
+        item.due_date || item.quiz_date || item.created_at || item.timeslot || '',
+        item.room || item.status || item.role || ''
+      ].filter(Boolean).join(' · ');
+      const actionLink = (data.scope === 'handouts' && item.id)
+        ? `<a href="download.php?id=${Number(item.id)}" class="px-2.5 py-1 bg-blue-900 text-white rounded-lg text-[11px] font-bold">Download</a>`
+        : '';
+      return `<div class="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between gap-3">
+        <div>
+          <div class="font-bold text-slate-900">${escapeHtml(title)}</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(sub)}</div>
+        </div>
+        ${actionLink}
+      </div>`;
+    }).join('');
+
+    resultsEl.innerHTML = `<div class="space-y-2">${rowsHtml}</div>`;
+
+    if (pagEl) {
+      pagEl.classList.remove('hidden');
+      document.getElementById('ucms-page-info').textContent = `Page ${data.page} of ${data.total_pages}`;
+      document.getElementById('ucms-prev-page').disabled = data.page <= 1;
+      document.getElementById('ucms-next-page').disabled = data.page >= data.total_pages;
+    }
+  } catch (err) {
+    resultsEl.innerHTML = '<div class="p-3 rounded-lg bg-red-50 text-red-700 font-bold">Network error executing search.</div>';
+  }
+};
+
+window.ucmsChangeSearchPage = function(delta) {
+  const next = ucmsSearchState.page + delta;
+  if (next >= 1 && next <= ucmsSearchState.totalPages) {
+    ucmsRunSearch(next);
+  }
+};
+
+window.ucmsResetSearch = function() {
+  const form = document.getElementById('ucms-server-search-form');
+  if (form) form.reset();
+  ucmsRunSearch(1);
+};

@@ -44,9 +44,23 @@ if ($announcementId > 0) {
         die('Access denied: This circular is restricted to the Department of Computer Science.');
     }
 
-    if (!empty($ann['department_id']) && $ann['department_id'] != $userDept && $userRole !== 'admin') {
+    if (!empty($ann['department_id']) && (int)$ann['department_id'] !== (int)$userDept && $userRole !== 'admin') {
         http_response_code(403);
         die('Access denied: This circular is restricted to another academic department.');
+    }
+
+    if ($userRole === 'student' && !empty($ann['expires_at']) && $ann['expires_at'] < date('Y-m-d')) {
+        http_response_code(403);
+        die('Access denied: This circular has expired.');
+    }
+
+    if ($userRole === 'student' && !empty($ann['course_id'])) {
+        $cChk = $pdo->prepare("SELECT id FROM courses WHERE id = :cid AND department_id = :did AND semester = :sem LIMIT 1");
+        $cChk->execute([':cid' => $ann['course_id'], ':did' => $userDept, ':sem' => (int)($currentUser['semester'] ?? 0)]);
+        if (!$cChk->fetch()) {
+            http_response_code(403);
+            die('Access denied: This notice attachment is restricted to another course or semester.');
+        }
     }
 
     // Audit download
@@ -76,12 +90,12 @@ if ($announcementId > 0) {
         exit;
     }
 
-    // Fallback: Generate structured notification text slip
+    // Fallback: Generate structured notification text document
     header('Content-Type: text/plain; charset=UTF-8');
-    header('Content-Disposition: attachment; filename="' . ($ann['attachment_name'] ?: 'notice_slip.txt') . '"');
+    header('Content-Disposition: attachment; filename="' . basename($ann['attachment_name'] ?: 'official_notice.txt') . '"');
     echo "================================================================================\n";
     echo "       UNIVERSITY COLLEGE OF MANAGEMENT AND SCIENCES (UCMS), KHANEWAL\n";
-    echo "                    Official Campus Notification Slip\n";
+    echo "                    Official Campus Notice Document\n";
     echo "================================================================================\n\n";
     echo "Notice ID     : #" . $ann['id'] . "\n";
     echo "Title         : " . $ann['title'] . "\n";
@@ -123,13 +137,31 @@ if (!$handout) {
     die('The requested academic document was not found or has been retired.');
 }
 
-// Authorization check: Verify user has permission to access this department's resources
+// Authorization check: Verify user has permission to access this department/semester/course resource
 $userRole = $currentUser['role'];
-$userDept = $currentUser['department_id'];
+$userDept = (int)($currentUser['department_id'] ?? 0);
+$userSem  = (int)($currentUser['semester'] ?? 0);
 
-if ($userRole === 'student' && $userDept && $userDept != $handout['course_dept_id']) {
+if ($userRole === 'student') {
+    if ($userDept !== (int)$handout['course_dept_id'] || $userSem !== (int)$handout['semester']) {
+        http_response_code(403);
+        die('Access denied: You are only authorized to download handouts for your own department and current semester.');
+    }
+} elseif ($userRole === 'hod') {
+    if ($userDept !== (int)$handout['course_dept_id']) {
+        http_response_code(403);
+        die('Access denied: HOD access is restricted to resources within your own department.');
+    }
+} elseif ($userRole === 'teacher') {
+    $allocChk = $pdo->prepare("SELECT id FROM course_allocations WHERE course_id = :cid AND faculty_id = :fid LIMIT 1");
+    $allocChk->execute([':cid' => $handout['course_id'], ':fid' => (int)$currentUser['id']]);
+    if (!$allocChk->fetch() && $userDept !== (int)$handout['course_dept_id']) {
+        http_response_code(403);
+        die('Access denied: You are only authorized to download resources for your assigned courses or department.');
+    }
+} elseif ($userRole !== 'admin') {
     http_response_code(403);
-    die('Access denied: You are not authorized to download course resources from other departments.');
+    die('Access denied: Invalid role for resource download.');
 }
 
 // Audit download

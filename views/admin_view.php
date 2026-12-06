@@ -591,7 +591,7 @@ $broadcastHistory = $annQuery->fetchAll();
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div class="sm:col-span-2">
                 <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Broadcast Title *</label>
-                <input type="text" name="title" required placeholder="e.g. Midterm Examination Schedule Released - Fall 2026" class="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:ring-1 focus:ring-blue-900">
+                <input type="text" name="title" required placeholder="e.g. Fall 2026 Academic Calendar & Lab Schedule Released" class="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:ring-1 focus:ring-blue-900">
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Priority Level *</label>
@@ -778,6 +778,7 @@ $broadcastHistory = $annQuery->fetchAll();
       </div>
     </div>
 
+    <?php require __DIR__ . '/../includes/search_panel.php'; ?>
   </main>
 
   <!-- MODAL: ADMIN PROFILE -->

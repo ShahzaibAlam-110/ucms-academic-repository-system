@@ -6,6 +6,11 @@
 
 declare(strict_types=1);
 
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('Access denied: This migration utility can only be executed from the command line (CLI).');
+}
+
 require_once __DIR__ . '/config/db.php';
 
 echo "====================================================================\n";
@@ -179,7 +184,7 @@ try {
             INSERT INTO `notifications` (`user_id`, `role`, `department_id`, `course_id`, `title`, `message`, `type`, `link_url`, `created_at`) VALUES
             (1, 'student', 1, 17, 'New Assignment Deadline: CS-401', 'Assignment 2 (CNN Backprop Math) deadline scheduled for 4 days from now.', 'assignment', '#tab-deadlines', NOW()),
             (1, 'student', 1, 17, 'Upcoming Quiz Scheduled: CS-401', 'Quiz 2 on Neural Activation Functions announced for Monday at 09:00 AM in CS Lab 2.', 'quiz', '#tab-deadlines', NOW()),
-            (NULL, 'student', 1, NULL, 'Midterm Slips Ready for Download', 'Official exam entry slips are now active on the portal update center.', 'announcement', '#tab-updates', NOW()),
+            (NULL, 'student', 1, NULL, 'Fall 2026 Academic Calendar & Handouts Updated', 'Updated course syllabus handouts and weekly lab schedules are now active in your portal.', 'announcement', '#tab-updates', NOW()),
             (2, 'teacher', 1, 17, 'Welcome to Semester 7 Faculty Console', 'Review your teaching timetable and scheduled course allocations.', 'system', '#tab-overview', NOW());
         ");
         echo " OK\n";

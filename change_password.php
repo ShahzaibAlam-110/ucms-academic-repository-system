@@ -19,16 +19,15 @@ $pdo = Database::getConnection();
 $currentPassword = $_POST['current_password'] ?? '';
 $newPassword     = $_POST['new_password'] ?? '';
 $confirmPassword = $_POST['confirm_password'] ?? '';
-$csrfToken       = $_POST['csrf_token'] ?? '';
-$isFirstLogin    = isset($_POST['is_first_login']) && $_POST['is_first_login'] === '1';
+$csrfToken       = $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
 
 $response = ['success' => false, 'message' => ''];
 
-// 1. Verify CSRF Token (for both AJAX and standard forms)
-if (!empty($csrfToken) && !verifyCsrfToken($csrfToken)) {
-    $response['message'] = 'Security validation failed (CSRF token mismatch).';
+// 1. Verify CSRF Token (REQUIRED for both AJAX and standard forms)
+if (!verifyCsrfToken($csrfToken)) {
+    $response['message'] = 'Security validation failed (CSRF token missing or invalid).';
     if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') {
-        http_response_code(400);
+        http_response_code(403);
         header('Content-Type: application/json');
         echo json_encode($response);
         exit;
@@ -64,7 +63,7 @@ if ($newPassword !== $confirmPassword) {
 }
 
 // 3. Verify Existing Password (REQUIRED for all standard password updates)
-$stmt = $pdo->prepare("SELECT password_hash FROM users WHERE id = :id LIMIT 1");
+$stmt = $pdo->prepare("SELECT password_hash, has_changed_password FROM users WHERE id = :id LIMIT 1");
 $stmt->execute([':id' => $userId]);
 $userRecord = $stmt->fetch();
 
@@ -80,8 +79,9 @@ if (!$userRecord) {
     exit;
 }
 
-// Only exempt if this is the user's first login and they haven't set a password yet
-if (!$isFirstLogin) {
+// Only exempt from current-password check when the database confirms first-login setup is pending
+$isPendingFirstLogin = ((int)$userRecord['has_changed_password'] === 0);
+if (!$isPendingFirstLogin) {
     if (empty($currentPassword) || !password_verify($currentPassword, $userRecord['password_hash'])) {
         $response['message'] = 'Current password is incorrect. Verification failed.';
         if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') {
