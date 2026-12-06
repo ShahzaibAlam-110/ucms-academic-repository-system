@@ -75,6 +75,30 @@ $annStmt = $pdo->query("
     ORDER BY created_at DESC LIMIT 5
 ");
 $deptAnnouncements = $annStmt->fetchAll();
+
+// Fetch Department Assignment Deadlines for Academic Oversight
+$deptAsgStmt = $pdo->prepare("
+    SELECT a.*, c.code AS course_code, c.title AS course_title, u.full_name AS instructor_name
+    FROM assignment_deadlines a
+    JOIN courses c ON a.course_id = c.id
+    LEFT JOIN users u ON a.faculty_id = u.id
+    WHERE c.department_id = :did
+    ORDER BY a.due_date ASC, a.due_time ASC
+");
+$deptAsgStmt->execute([':did' => $csDeptId]);
+$deptDeadlines = $deptAsgStmt->fetchAll();
+
+// Fetch Department Quiz Deadlines for Academic Oversight
+$deptQuizStmt = $pdo->prepare("
+    SELECT q.*, c.code AS course_code, c.title AS course_title, u.full_name AS instructor_name
+    FROM quiz_deadlines q
+    JOIN courses c ON q.course_id = c.id
+    LEFT JOIN users u ON q.faculty_id = u.id
+    WHERE c.department_id = :did
+    ORDER BY q.quiz_date ASC, q.quiz_time ASC
+");
+$deptQuizStmt->execute([':did' => $csDeptId]);
+$deptQuizzes = $deptQuizStmt->fetchAll();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -121,6 +145,9 @@ $deptAnnouncements = $annStmt->fetchAll();
       <button type="button" onclick="switchHodTab('timetable')" id="hod-tab-btn-timetable" class="hod-nav-tab px-3.5 py-2 text-xs font-bold rounded-lg transition-all duration-150 text-slate-600 hover:text-slate-900 hover:bg-white/80">
         Timetables (<?= count($masterTimetable); ?>)
       </button>
+      <button type="button" onclick="switchHodTab('deadlines')" id="hod-tab-btn-deadlines" class="hod-nav-tab px-3.5 py-2 text-xs font-bold rounded-lg transition-all duration-150 text-slate-600 hover:text-slate-900 hover:bg-white/80">
+        Deadlines (<?= count($deptDeadlines) + count($deptQuizzes); ?>)
+      </button>
       <button type="button" onclick="switchHodTab('notices')" id="hod-tab-btn-notices" class="hod-nav-tab px-3.5 py-2 text-xs font-bold rounded-lg transition-all duration-150 text-slate-600 hover:text-slate-900 hover:bg-white/80 relative">
         Department Notices
         <?php if ($pendingCount > 0): ?>
@@ -129,8 +156,12 @@ $deptAnnouncements = $annStmt->fetchAll();
       </button>
     </nav>
 
-    <!-- Zone 3: HOD Profile, Key Setup & Sign Out -->
+    <!-- Zone 3: HOD Profile, Notifications, Key Setup & Sign Out -->
     <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+      
+      <!-- In-App Notification Bell & Dropdown -->
+      <?php require __DIR__ . '/../includes/notifications_nav.php'; ?>
+
       <div class="hidden sm:flex flex-col text-right">
         <span class="text-xs font-bold text-slate-800 leading-tight"><?= htmlspecialchars($user['full_name']); ?></span>
         <span class="text-[10px] font-semibold text-amber-700 font-mono">Department Chair · CS ONLY</span>
@@ -151,6 +182,7 @@ $deptAnnouncements = $annStmt->fetchAll();
     <button type="button" onclick="switchHodTab('faculty')" class="hod-mobile-tab text-xs font-bold px-3 py-1.5 rounded-md bg-[#800020] text-white shrink-0">Faculty</button>
     <button type="button" onclick="switchHodTab('courses')" class="hod-mobile-tab text-xs font-bold px-3 py-1.5 rounded-md text-slate-600 bg-slate-100 shrink-0">Courses</button>
     <button type="button" onclick="switchHodTab('timetable')" class="hod-mobile-tab text-xs font-bold px-3 py-1.5 rounded-md text-slate-600 bg-slate-100 shrink-0">Timetables</button>
+    <button type="button" onclick="switchHodTab('deadlines')" class="hod-mobile-tab text-xs font-bold px-3 py-1.5 rounded-md text-slate-600 bg-slate-100 shrink-0">Deadlines (<?= count($deptDeadlines) + count($deptQuizzes); ?>)</button>
     <button type="button" onclick="switchHodTab('notices')" class="hod-mobile-tab text-xs font-bold px-3 py-1.5 rounded-md text-slate-600 bg-slate-100 shrink-0">Notices</button>
   </div>
 
@@ -407,6 +439,7 @@ $deptAnnouncements = $annStmt->fetchAll();
 
         <form id="hod-announcement-form" class="space-y-4" enctype="multipart/form-data">
           <input type="hidden" name="action" value="post_announcement">
+          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div class="sm:col-span-2">
@@ -492,6 +525,121 @@ $deptAnnouncements = $annStmt->fetchAll();
         </div>
       </div>
 
+    </div>
+
+    <!-- =========================================================================
+         TAB 5: DEPARTMENTAL DEADLINES & ASSESSMENTS OVERSIGHT
+         ========================================================================= -->
+    <div id="hod-pane-deadlines" class="hod-tab-pane hidden space-y-6">
+      <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-2xs space-y-6">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-900">Academic Schedule Governance</span>
+              <span class="text-xs font-semibold text-slate-500">Department of Computer Science</span>
+            </div>
+            <h2 class="text-xl font-black text-slate-900 mt-1">Course Deadlines & Assessment Schedule</h2>
+            <p class="text-xs text-slate-500">Department-wide oversight of assignment submission dates and announced quiz schedules.</p>
+          </div>
+
+          <!-- Live Search & Filter Bar -->
+          <div class="flex flex-wrap items-center gap-2.5">
+            <div class="relative">
+              <input type="text" id="hod-deadline-search" onkeyup="filterHodDeadlines()" placeholder="Search title or course..." class="text-xs pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 w-44 sm:w-52">
+              <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+            </div>
+
+            <select id="hod-deadline-course-filter" onchange="filterHodDeadlines()" class="text-xs py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none font-bold text-slate-700">
+              <option value="all">All CS Courses</option>
+              <?php foreach ($csCourses as $crs): ?>
+                <option value="<?= htmlspecialchars($crs['code']); ?>"><?= htmlspecialchars($crs['code']); ?></option>
+              <?php endforeach; ?>
+            </select>
+
+            <select id="hod-deadline-type-filter" onchange="filterHodDeadlines()" class="text-xs py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none font-bold text-slate-700">
+              <option value="all">All Deadlines</option>
+              <option value="assignment">Assignments Only</option>
+              <option value="quiz">Quizzes Only</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="hod-deadlines-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <?php if (empty($deptDeadlines) && empty($deptQuizzes)): ?>
+            <div class="col-span-2 py-12 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+              <span class="text-3xl block mb-2">📅</span>
+              <h3 class="text-sm font-black text-slate-800">No Active Deadlines in Department</h3>
+              <p class="text-xs text-slate-500 mt-1">CS faculty members have not announced active assignment deadlines or quiz schedules yet.</p>
+            </div>
+          <?php else: ?>
+
+            <!-- Assignment Deadlines -->
+            <?php foreach ($deptDeadlines as $asg): ?>
+              <div class="hod-deadline-card p-5 rounded-2xl border border-slate-200 bg-[#f8fafc] hover:bg-white hover:border-slate-300 transition-all space-y-3"
+                   data-type="assignment"
+                   data-course="<?= htmlspecialchars($asg['course_code']); ?>"
+                   data-title="<?= strtolower(htmlspecialchars($asg['title'] . ' ' . $asg['course_code'] . ' ' . ($asg['instructor_name'] ?? ''))); ?>">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-1 rounded-lg bg-blue-900 text-white text-xs font-mono font-black"><?= htmlspecialchars($asg['course_code']); ?></span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-amber-100 text-amber-900 border border-amber-200">Assignment Deadline</span>
+                  </div>
+                  <span class="text-xs text-slate-500 font-medium">Faculty: <strong class="text-slate-800"><?= htmlspecialchars($asg['instructor_name'] ?? 'Assigned Faculty'); ?></strong></span>
+                </div>
+
+                <div>
+                  <h3 class="text-base font-black text-slate-900 leading-snug"><?= htmlspecialchars($asg['title']); ?></h3>
+                  <p class="text-xs text-slate-500 mt-0.5"><?= htmlspecialchars($asg['course_title']); ?></p>
+                </div>
+
+                <div class="p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-700 leading-relaxed">
+                  <?= nl2br(htmlspecialchars($asg['description'])); ?>
+                </div>
+
+                <div class="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+                  <span class="text-slate-700 font-bold">📅 Cutoff: <?= date('M d, Y', strtotime($asg['due_date'])); ?> at <?= date('h:i A', strtotime($asg['due_time'])); ?></span>
+                  <span class="text-[10px] text-slate-400 font-mono">Posted: <?= date('M d', strtotime($asg['created_at'])); ?></span>
+                </div>
+              </div>
+            <?php endforeach; ?>
+
+            <!-- Quiz Deadlines -->
+            <?php foreach ($deptQuizzes as $quiz): ?>
+              <div class="hod-deadline-card p-5 rounded-2xl border border-slate-200 bg-[#f8fafc] hover:bg-white hover:border-slate-300 transition-all space-y-3"
+                   data-type="quiz"
+                   data-course="<?= htmlspecialchars($quiz['course_code']); ?>"
+                   data-title="<?= strtolower(htmlspecialchars($quiz['title'] . ' ' . $quiz['course_code'] . ' ' . ($quiz['instructor_name'] ?? ''))); ?>">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-1 rounded-lg bg-blue-900 text-white text-xs font-mono font-black"><?= htmlspecialchars($quiz['course_code']); ?></span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-purple-100 text-purple-900 border border-purple-200">Quiz Testing</span>
+                  </div>
+                  <span class="text-xs text-slate-500 font-medium">Faculty: <strong class="text-slate-800"><?= htmlspecialchars($quiz['instructor_name'] ?? 'Assigned Faculty'); ?></strong></span>
+                </div>
+
+                <div>
+                  <h3 class="text-base font-black text-slate-900 leading-snug"><?= htmlspecialchars($quiz['title']); ?></h3>
+                  <p class="text-xs text-slate-500 mt-0.5"><?= htmlspecialchars($quiz['course_title']); ?></p>
+                </div>
+
+                <div class="p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-700 leading-relaxed">
+                  <?= nl2br(htmlspecialchars($quiz['description'])); ?>
+                </div>
+
+                <div class="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div class="flex items-center gap-2 text-slate-700 font-bold">
+                    <span>📅 <?= date('M d, Y', strtotime($quiz['quiz_date'])); ?></span>
+                    <span>🕒 <?= date('h:i A', strtotime($quiz['quiz_time'])); ?></span>
+                    <span>⏱ <?= (int)$quiz['duration_minutes']; ?> Mins</span>
+                  </div>
+                  <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px]">📍 <?= htmlspecialchars($quiz['room'] ?? 'CS Lab 2'); ?></span>
+                </div>
+              </div>
+            <?php endforeach; ?>
+
+          <?php endif; ?>
+        </div>
+      </div>
     </div>
 
   </main>
@@ -704,6 +852,7 @@ $deptAnnouncements = $annStmt->fetchAll();
       </div>
 
       <form action="change_password.php" method="POST" class="space-y-4">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
         <div>
           <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Current Password *</label>
           <input type="password" name="current_password" class="w-full text-xs p-2.5 border border-slate-300 rounded-lg" required>
@@ -957,6 +1106,28 @@ $deptAnnouncements = $annStmt->fetchAll();
           submitBtn.disabled = false;
           submitBtn.innerHTML = 'Broadcast Departmental Circular';
         });
+      });
+    }
+
+    function filterHodDeadlines() {
+      const search = (document.getElementById('hod-deadline-search')?.value || '').toLowerCase().trim();
+      const course = document.getElementById('hod-deadline-course-filter')?.value || 'all';
+      const type = document.getElementById('hod-deadline-type-filter')?.value || 'all';
+
+      document.querySelectorAll('.hod-deadline-card').forEach(card => {
+        const itemType = card.dataset.type;
+        const itemCourse = card.dataset.course;
+        const itemTitle = card.dataset.title || '';
+
+        const matchSearch = !search || itemTitle.includes(search);
+        const matchCourse = course === 'all' || itemCourse === course;
+        const matchType = type === 'all' || itemType === type;
+
+        if (matchSearch && matchCourse && matchType) {
+          card.classList.remove('hidden');
+        } else {
+          card.classList.add('hidden');
+        }
       });
     }
   </script>

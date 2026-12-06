@@ -7,6 +7,31 @@
 
 declare(strict_types=1);
 
+// Load environment variables from .env if present (pure PHP, zero dependencies)
+$envFile = __DIR__ . '/../.env';
+if (is_file($envFile) && is_readable($envFile)) {
+    $lines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    if ($lines !== false) {
+        foreach ($lines as $line) {
+            $trimmed = trim($line);
+            if ($trimmed === '' || str_starts_with($trimmed, '#') || !str_contains($trimmed, '=')) {
+                continue;
+            }
+            [$name, $value] = explode('=', $trimmed, 2);
+            $name = trim($name);
+            $value = trim($value);
+            if ((str_starts_with($value, '"') && str_ends_with($value, '"')) ||
+                (str_starts_with($value, "'") && str_ends_with($value, "'"))) {
+                $value = substr($value, 1, -1);
+            }
+            if ($name !== '' && getenv($name) === false) {
+                putenv("{$name}={$value}");
+                $_ENV[$name] = $value;
+            }
+        }
+    }
+}
+
 class Database {
     private static ?PDO $instance = null;
 

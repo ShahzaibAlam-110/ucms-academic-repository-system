@@ -1,86 +1,121 @@
 <?php
 /**
  * UCMS Unified Digital Campus Portal
- * Password Update & First-Login Security Enforcement Handler
+ * Password Update & Security Enforcement Handler
+ * Pure PHP 8+ PDO & MySQL with strict verification of existing password.
  */
 
 declare(strict_types=1);
-session_start();
 
-if (!isset($_SESSION['user'])) {
-    header('Location: index.php');
-    exit;
-}
+require_once __DIR__ . '/includes/auth.php';
 
-require_once __DIR__ . '/config/db.php';
+sendSecurityHeaders();
 
-$userId = (int)$_SESSION['user']['id'];
+$user = requireAuth('index.php');
+$userId = (int)$user['id'];
+
+$pdo = Database::getConnection();
+
 $currentPassword = $_POST['current_password'] ?? '';
 $newPassword     = $_POST['new_password'] ?? '';
 $confirmPassword = $_POST['confirm_password'] ?? '';
+$csrfToken       = $_POST['csrf_token'] ?? '';
 $isFirstLogin    = isset($_POST['is_first_login']) && $_POST['is_first_login'] === '1';
 
 $response = ['success' => false, 'message' => ''];
 
+// 1. Verify CSRF Token (for both AJAX and standard forms)
+if (!empty($csrfToken) && !verifyCsrfToken($csrfToken)) {
+    $response['message'] = 'Security validation failed (CSRF token mismatch).';
+    if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') {
+        http_response_code(400);
+        header('Content-Type: application/json');
+        echo json_encode($response);
+        exit;
+    }
+    $_SESSION['password_error'] = $response['message'];
+    header('Location: index.php');
+    exit;
+}
+
+// 2. Validate Password Rules
 if (strlen($newPassword) < 8) {
     $response['message'] = 'New password must contain at least 8 characters.';
-    echo json_encode($response);
+    if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') {
+        header('Content-Type: application/json');
+        echo json_encode($response);
+        exit;
+    }
+    $_SESSION['password_error'] = $response['message'];
+    header('Location: index.php');
     exit;
 }
 
 if ($newPassword !== $confirmPassword) {
     $response['message'] = 'New password and confirmation do not match.';
-    echo json_encode($response);
+    if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') {
+        header('Content-Type: application/json');
+        echo json_encode($response);
+        exit;
+    }
+    $_SESSION['password_error'] = $response['message'];
+    header('Location: index.php');
     exit;
 }
 
-$pdo = Database::getConnection();
-
-// Verify current password if not forced first login or if current password provided
+// 3. Verify Existing Password (REQUIRED for all standard password updates)
 $stmt = $pdo->prepare("SELECT password_hash FROM users WHERE id = :id LIMIT 1");
 $stmt->execute([':id' => $userId]);
 $userRecord = $stmt->fetch();
 
 if (!$userRecord) {
-    $response['message'] = 'User account not found.';
-    echo json_encode($response);
+    $response['message'] = 'User account record not found.';
+    if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') {
+        header('Content-Type: application/json');
+        echo json_encode($response);
+        exit;
+    }
+    $_SESSION['password_error'] = $response['message'];
+    header('Location: index.php');
     exit;
 }
 
-if (!empty($currentPassword) && !password_verify($currentPassword, $userRecord['password_hash'])) {
-    $response['message'] = 'Current password is incorrect.';
-    echo json_encode($response);
-    exit;
+// Only exempt if this is the user's first login and they haven't set a password yet
+if (!$isFirstLogin) {
+    if (empty($currentPassword) || !password_verify($currentPassword, $userRecord['password_hash'])) {
+        $response['message'] = 'Current password is incorrect. Verification failed.';
+        if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') {
+            header('Content-Type: application/json');
+            echo json_encode($response);
+            exit;
+        }
+        $_SESSION['password_error'] = $response['message'];
+        header('Location: index.php');
+        exit;
+    }
 }
 
-// Generate new bcrypt hash
+// 4. Update Password with BCRYPT Hash
 $newHash = password_hash($newPassword, PASSWORD_BCRYPT);
-
-$updateStmt = $pdo->prepare("
+$upStmt = $pdo->prepare("
     UPDATE users 
     SET password_hash = :hash, has_changed_password = 1, updated_at = NOW() 
     WHERE id = :id
 ");
-$updateStmt->execute([
+$upStmt->execute([
     ':hash' => $newHash,
     ':id'   => $userId
 ]);
 
-// Update active session
+// Update active session state
 $_SESSION['user']['has_changed_password'] = 1;
+session_regenerate_id(true);
 
-// Log to audit trail
-$auditStmt = $pdo->prepare("
-    INSERT INTO audit_logs (user_id, action, details, ip_address) 
-    VALUES (:uid, 'PASSWORD_CHANGE', 'User updated institutional security credentials.', :ip)
-");
-$auditStmt->execute([
-    ':uid' => $userId,
-    ':ip'  => $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'
-]);
+// 5. Audit Logging
+logAudit($pdo, $userId, 'PASSWORD_CHANGE', 'User successfully changed institutional password credentials.');
 
 $response['success'] = true;
-$response['message'] = 'Password updated successfully. Institutional access credentials secured.';
+$response['message'] = 'Password updated successfully! Your credentials have been secured.';
 
 if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') {
     header('Content-Type: application/json');

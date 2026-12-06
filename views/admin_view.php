@@ -155,8 +155,12 @@ $broadcastHistory = $annQuery->fetchAll();
 
     </nav>
 
-    <!-- Zone 3: Profile Capsule & Sign Out -->
+    <!-- Zone 3: Profile Capsule, Notifications & Sign Out -->
     <div class="flex items-center gap-2 sm:gap-3.5 shrink-0">
+      
+      <!-- In-App Notification Bell & Dropdown -->
+      <?php require __DIR__ . '/../includes/notifications_nav.php'; ?>
+
       <button type="button" onclick="openAdminProfileModal()" class="flex items-center gap-2.5 p-1.5 sm:px-3 sm:py-1.5 bg-slate-100/90 hover:bg-slate-200/90 rounded-xl border border-slate-200 transition-colors text-left cursor-pointer group shadow-2xs">
         <div class="w-8 h-8 rounded-full border border-[#800020] overflow-hidden bg-white shrink-0 flex items-center justify-center">
           <img src="<?= htmlspecialchars($user['avatar_url'] ?? 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=256&q=80'); ?>" class="w-full h-full object-cover">
@@ -341,6 +345,7 @@ $broadcastHistory = $annQuery->fetchAll();
                   <th class="py-3 px-4">Roll / Institutional ID</th>
                   <th class="py-3 px-4">Official Email</th>
                   <th class="py-3 px-4">Lifecycle Status</th>
+                  <th class="py-3 px-4 text-center">Action</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
@@ -401,6 +406,14 @@ $broadcastHistory = $annQuery->fetchAll();
                       <?php endif; ?>
                     </td>
 
+                    <td class="py-3 px-4 text-center">
+                      <button type="button" 
+                              onclick="openEditUserModal(<?= (int)$u['id']; ?>, '<?= htmlspecialchars(addslashes($u['full_name'])); ?>', '<?= htmlspecialchars(addslashes($u['email'])); ?>', '<?= $u['role']; ?>', '<?= $u['status'] ?? 'active'; ?>', <?= (int)($u['department_id'] ?? 0); ?>, <?= (int)($u['semester'] ?? 0); ?>)"
+                              class="px-2.5 py-1 text-[11px] font-bold text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors border border-blue-200 cursor-pointer">
+                        Edit
+                      </button>
+                    </td>
+
                   </tr>
                 <?php endforeach; ?>
               </tbody>
@@ -440,6 +453,7 @@ $broadcastHistory = $annQuery->fetchAll();
             <div class="flex justify-end pt-2">
               <form action="actions.php" method="POST">
                 <input type="hidden" name="action" value="promote_cohort">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
                 <input type="hidden" name="department_id" value="<?= $selectedDept; ?>">
                 <input type="hidden" name="semester" value="<?= $selectedSem; ?>">
                 <?php if ($selectedSem < 8): ?>
@@ -572,6 +586,7 @@ $broadcastHistory = $annQuery->fetchAll();
 
           <form id="admin-broadcast-form" class="space-y-4" enctype="multipart/form-data">
             <input type="hidden" name="action" value="post_announcement">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div class="sm:col-span-2">
@@ -636,7 +651,11 @@ $broadcastHistory = $annQuery->fetchAll();
                     <span class="px-2 py-0.5 rounded text-[10px] font-bold <?= $b['priority'] === 'urgent' ? 'bg-red-600 text-white' : 'bg-blue-100 text-blue-900'; ?>"><?= strtoupper($b['priority']); ?></span>
                     <span class="text-[10px] text-slate-400 font-mono">[Audience: <?= strtoupper($b['audience']); ?>]</span>
                   </div>
-                  <span class="text-[10px] text-slate-400"><?= date('M d, Y · h:i A', strtotime($b['created_at'])); ?></span>
+                  <div class="flex items-center gap-2">
+                    <span class="text-[10px] text-slate-400"><?= date('M d, Y · h:i A', strtotime($b['created_at'])); ?></span>
+                    <button type="button" onclick="openEditAnnouncementModal(<?= (int)$b['id']; ?>, '<?= htmlspecialchars(addslashes($b['title'])); ?>', '<?= htmlspecialchars(addslashes(str_replace(["\r", "\n"], ' ', $b['content']))); ?>', '<?= htmlspecialchars($b['audience']); ?>', '<?= htmlspecialchars($b['expires_at'] ?? ''); ?>')" class="px-2 py-0.5 text-[10px] font-bold text-blue-900 bg-blue-50 hover:bg-blue-100 rounded border border-blue-200 cursor-pointer">Edit</button>
+                    <button type="button" onclick="deleteAnnouncement(<?= (int)$b['id']; ?>, '<?= htmlspecialchars(addslashes($b['title'])); ?>')" class="px-2 py-0.5 text-[10px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded border border-rose-200 cursor-pointer">Delete</button>
+                  </div>
                 </div>
                 <p class="text-xs text-slate-600 leading-relaxed"><?= htmlspecialchars($b['content']); ?></p>
 
@@ -679,8 +698,9 @@ $broadcastHistory = $annQuery->fetchAll();
           </span>
         </div>
 
-        <form action="actions.php" method="POST" class="space-y-4 text-xs font-medium">
+        <form action="actions.php" method="POST" id="admin-cms-form" class="space-y-4 text-xs font-medium">
           <input type="hidden" name="action" value="save_cms">
+          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
           
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -721,9 +741,28 @@ $broadcastHistory = $annQuery->fetchAll();
           <span class="text-xs font-mono font-bold text-slate-500"><?= count($auditLogs); ?> Immutable Records · PKT (UTC+5)</span>
         </div>
 
-        <div class="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
+        <!-- Live Audit Search & Action Filter -->
+        <div class="flex flex-wrap items-center gap-2.5">
+          <div class="relative flex-1 sm:max-w-xs">
+            <input type="text" id="audit-search-input" onkeyup="filterAuditLogs()" placeholder="Search action, details, actor or IP..." class="w-full text-xs pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none">
+            <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+          </div>
+          <select id="audit-action-filter" onchange="filterAuditLogs()" class="text-xs py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none font-bold text-slate-700">
+            <option value="all">All Action Categories</option>
+            <option value="LOGIN">Logins & Auth</option>
+            <option value="DEADLINE">Deadlines & Quizzes</option>
+            <option value="HANDOUT">Handouts</option>
+            <option value="ANNOUNCEMENT">Announcements</option>
+            <option value="USER">User & Account Updates</option>
+            <option value="REPORT">Inquiries & Grievances</option>
+          </select>
+        </div>
+
+        <div id="audit-logs-container" class="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
           <?php foreach ($auditLogs as $log): ?>
-            <div class="p-3.5 rounded-xl border border-slate-200 bg-[#f8fafc] hover:bg-white transition-colors text-xs space-y-1.5">
+            <div class="audit-log-card p-3.5 rounded-xl border border-slate-200 bg-[#f8fafc] hover:bg-white transition-colors text-xs space-y-1.5"
+                 data-action="<?= htmlspecialchars($log['action']); ?>"
+                 data-text="<?= strtolower(htmlspecialchars($log['action'] . ' ' . $log['details'] . ' ' . ($log['full_name'] ?? '') . ' ' . ($log['ip_address'] ?? ''))); ?>">
               <div class="flex items-center justify-between font-bold">
                 <span class="font-mono text-blue-950 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded text-[11px]"><?= htmlspecialchars($log['action']); ?></span>
                 <span class="text-[10px] text-slate-400 font-mono"><?= $log['created_at']; ?> PKT</span>
@@ -753,6 +792,81 @@ $broadcastHistory = $annQuery->fetchAll();
         <div>Role: <strong>Chief Registrar & Super Admin</strong></div>
         <div>ID: <strong class="font-mono"><?= htmlspecialchars($user['institutional_id'] ?? 'UCMS-ADM-001'); ?></strong></div>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT USER -->
+  <div id="edit-user-modal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="bg-blue-900 text-white p-5 flex items-center justify-between">
+        <div>
+          <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 block">User Account Management</span>
+          <h3 class="text-base font-black text-white">Edit User Credentials & Access</h3>
+        </div>
+        <button type="button" onclick="closeEditUserModal()" class="text-blue-200 hover:text-white text-lg font-bold">✕</button>
+      </div>
+
+      <form id="edit-user-form" onsubmit="submitEditUser(event)" class="p-6 space-y-4 text-xs font-medium">
+        <input type="hidden" name="action" value="update_user">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
+        <input type="hidden" name="user_id" id="edit-user-id" value="">
+
+        <div>
+          <label class="block font-bold text-slate-700 uppercase mb-1">Full Legal Name *</label>
+          <input type="text" name="full_name" id="edit-user-fullname" required class="w-full text-xs p-2.5 border border-slate-300 rounded-lg">
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-700 uppercase mb-1">Institutional Email *</label>
+          <input type="email" name="email" id="edit-user-email" required class="w-full text-xs p-2.5 border border-slate-300 rounded-lg">
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-slate-700 uppercase mb-1">System Role *</label>
+            <select name="role" id="edit-user-role" required class="w-full text-xs font-bold p-2.5 border border-slate-300 rounded-lg bg-white">
+              <option value="student">Student</option>
+              <option value="teacher">Faculty / Teacher</option>
+              <option value="hod">Head of Department (HOD)</option>
+              <option value="admin">Administrator</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 uppercase mb-1">Account Status *</label>
+            <select name="status" id="edit-user-status" required class="w-full text-xs font-bold p-2.5 border border-slate-300 rounded-lg bg-white">
+              <option value="active">Active (Granted Access)</option>
+              <option value="suspended">Inactive / Suspended</option>
+              <option value="graduated">Graduated</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-slate-700 uppercase mb-1">Assigned Department</label>
+            <select name="department_id" id="edit-user-dept" class="w-full text-xs font-bold p-2.5 border border-slate-300 rounded-lg bg-white">
+              <option value="">No Department / Central</option>
+              <?php foreach ($departments as $d): ?>
+                <option value="<?= $d['id']; ?>"><?= htmlspecialchars($d['name']); ?></option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 uppercase mb-1">Semester (Students)</label>
+            <select name="semester" id="edit-user-semester" class="w-full text-xs font-bold p-2.5 border border-slate-300 rounded-lg bg-white">
+              <option value="">N/A (Faculty / Admin)</option>
+              <?php for ($s = 1; $s <= 8; $s++): ?>
+                <option value="<?= $s; ?>">Semester <?= $s; ?></option>
+              <?php endfor; ?>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+          <button type="button" onclick="closeEditUserModal()" class="px-4 py-2 border border-slate-200 text-xs font-bold text-slate-700 rounded-lg hover:bg-slate-50">Cancel</button>
+          <button type="submit" id="edit-user-submit-btn" class="px-5 py-2 bg-blue-900 text-white text-xs font-bold rounded-lg hover:bg-blue-950">Update User Record</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -875,6 +989,68 @@ $broadcastHistory = $annQuery->fetchAll();
           submitBtn.disabled = false;
           submitBtn.innerHTML = 'Publish Campus Broadcast';
         });
+      });
+    }
+
+    // Edit User Modal Handlers
+    function openEditUserModal(id, fullName, email, role, status, deptId, semester) {
+      document.getElementById('edit-user-id').value = id;
+      document.getElementById('edit-user-fullname').value = fullName;
+      document.getElementById('edit-user-email').value = email;
+      document.getElementById('edit-user-role').value = role;
+      document.getElementById('edit-user-status').value = status;
+      document.getElementById('edit-user-dept').value = deptId || '';
+      document.getElementById('edit-user-semester').value = semester || '';
+      document.getElementById('edit-user-modal').classList.remove('hidden');
+    }
+
+    function closeEditUserModal() {
+      document.getElementById('edit-user-modal').classList.add('hidden');
+    }
+
+    function submitEditUser(e) {
+      e.preventDefault();
+      const form = document.getElementById('edit-user-form');
+      const btn = document.getElementById('edit-user-submit-btn');
+      btn.disabled = true;
+      btn.innerText = 'Updating...';
+
+      fetch('actions.php', { method: 'POST', body: new FormData(form) })
+        .then(r => r.json())
+        .then(data => {
+          if (data.success) {
+            alert(data.message || 'User record updated successfully!');
+            location.reload();
+          } else {
+            alert('Error: ' + (data.error || 'Failed to update user.'));
+            btn.disabled = false;
+            btn.innerText = 'Update User Record';
+          }
+        })
+        .catch(err => {
+          alert('Network communication error: ' + err.message);
+          btn.disabled = false;
+          btn.innerText = 'Update User Record';
+        });
+    }
+
+    // Filter Audit Logs
+    function filterAuditLogs() {
+      const q = (document.getElementById('audit-search-input')?.value || '').toLowerCase().trim();
+      const act = document.getElementById('audit-action-filter')?.value || 'all';
+
+      document.querySelectorAll('.audit-log-card').forEach(card => {
+        const itemAction = card.dataset.action || '';
+        const itemText = card.dataset.text || '';
+
+        const matchSearch = !q || itemText.includes(q);
+        const matchAction = act === 'all' || itemAction.includes(act);
+
+        if (matchSearch && matchAction) {
+          card.classList.remove('hidden');
+        } else {
+          card.classList.add('hidden');
+        }
       });
     }
   </script>

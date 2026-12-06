@@ -1,32 +1,31 @@
 -- =====================================================================
--- UCMS UNIFIED 5-IN-1 DIGITAL CAMPUS PORTAL
+-- UCMS ACADEMIC REPOSITORY & MULTI-ROLE MANAGEMENT SYSTEM
 -- Institution: University College of Management and Sciences (UCMS), Khanewal
 -- Target Engine: MySQL 8.0+ / MariaDB (InnoDB, utf8mb4)
+-- Safe, Non-Destructive Schema Definition & Initial Seed Data
 -- =====================================================================
 
-SET FOREIGN_KEY_CHECKS = 0;
-DROP DATABASE IF EXISTS `ucms_portal`;
-CREATE DATABASE `ucms_portal` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS `ucms_portal` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE `ucms_portal`;
 
+SET FOREIGN_KEY_CHECKS = 0;
+
 -- 1. DEPARTMENTS TABLE (Strict separation of Academic Faculties)
-DROP TABLE IF EXISTS `departments`;
-CREATE TABLE `departments` (
+CREATE TABLE IF NOT EXISTS `departments` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `code` VARCHAR(20) NOT NULL UNIQUE,
   `name` VARCHAR(150) NOT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO `departments` (`id`, `code`, `name`) VALUES
+INSERT IGNORE INTO `departments` (`id`, `code`, `name`) VALUES
 (1, 'CS', 'Department of Computer Science'),
 (2, 'IT', 'Department of Information Technology'),
 (3, 'BBA', 'Department of Business Administration'),
 (4, 'ENG', 'Department of English Linguistics & Literature');
 
 -- 2. USERS TABLE (Integrated Academic Identity & Roles)
-DROP TABLE IF EXISTS `users`;
-CREATE TABLE `users` (
+CREATE TABLE IF NOT EXISTS `users` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `username` VARCHAR(50) NOT NULL UNIQUE,
   `email` VARCHAR(120) NOT NULL UNIQUE,
@@ -42,11 +41,15 @@ CREATE TABLE `users` (
   `status` ENUM('active', 'suspended', 'graduated') NOT NULL DEFAULT 'active',
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX `idx_users_role` (`role`),
+  INDEX `idx_users_dept` (`department_id`),
+  INDEX `idx_users_semester` (`semester`),
+  INDEX `idx_users_status` (`status`),
   CONSTRAINT `fk_users_department` FOREIGN KEY (`department_id`) REFERENCES `departments` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Bcrypt hash for default password 'password123': $2y$10$Eh/JiHW2G2uJeyLqV.lxuueEvo0CaTOQMrsXuShYqSkqJUSpdSBfW
-INSERT INTO `users` (`id`, `username`, `email`, `password_hash`, `full_name`, `role`, `department_id`, `semester`, `roll_number`, `designation`, `workload_credits`, `has_changed_password`, `status`) VALUES
+INSERT IGNORE INTO `users` (`id`, `username`, `email`, `password_hash`, `full_name`, `role`, `department_id`, `semester`, `roll_number`, `designation`, `workload_credits`, `has_changed_password`, `status`) VALUES
 -- 1. Demo Student
 (1, 'shahzaib', 'shahzaib.alam@student.ucms.edu.pk', '$2y$10$Eh/JiHW2G2uJeyLqV.lxuueEvo0CaTOQMrsXuShYqSkqJUSpdSBfW', 'Shahzaib Alam', 'student', 1, 7, 'UCMS-BSCS-21-042', 'Undergraduate Scholar', 0, 0, 'active'),
 -- 2. Demo Faculty
@@ -56,7 +59,7 @@ INSERT INTO `users` (`id`, `username`, `email`, `password_hash`, `full_name`, `r
 -- 4. Demo Master Admin
 (4, 'admin', 'registrar@ucms.edu.pk', '$2y$10$Eh/JiHW2G2uJeyLqV.lxuueEvo0CaTOQMrsXuShYqSkqJUSpdSBfW', 'Chief Registrar Office', 'admin', NULL, NULL, NULL, 'Registrar & System Administrator', 0, 0, 'active'),
 
--- Full 14 Computer Science Faculty Members
+-- Full Computer Science Faculty Members
 (5, 'engr_bilal', 'bilal.raza@ucms.edu.pk', '$2y$10$Eh/JiHW2G2uJeyLqV.lxuueEvo0CaTOQMrsXuShYqSkqJUSpdSBfW', 'Engr. Bilal Raza', 'teacher', 1, NULL, NULL, 'Senior Lecturer', 9, 0, 'active'),
 (6, 'ms_sadia', 'sadia.noor@ucms.edu.pk', '$2y$10$Eh/JiHW2G2uJeyLqV.lxuueEvo0CaTOQMrsXuShYqSkqJUSpdSBfW', 'Ms. Sadia Noor', 'teacher', 1, NULL, NULL, 'Lecturer in Computer Science', 9, 0, 'active'),
 (7, 'mr_usman', 'usman.ghani@ucms.edu.pk', '$2y$10$Eh/JiHW2G2uJeyLqV.lxuueEvo0CaTOQMrsXuShYqSkqJUSpdSBfW', 'Mr. Usman Ghani', 'teacher', 1, NULL, NULL, 'Lecturer in Computer Science', 6, 0, 'active'),
@@ -81,8 +84,7 @@ INSERT INTO `users` (`id`, `username`, `email`, `password_hash`, `full_name`, `r
 (24, 'hod_mgmt', 'asif.raza@ucmsacademic.com', '$2y$10$Eh/JiHW2G2uJeyLqV.lxuueEvo0CaTOQMrsXuShYqSkqJUSpdSBfW', 'Dr. Muhammad Asif Raza', 'hod', 3, NULL, NULL, 'Professor of Management & HOD', 6, 0, 'active');
 
 -- 3. COURSES TABLE (26 CS- courses displayed in catalog)
-DROP TABLE IF EXISTS `courses`;
-CREATE TABLE `courses` (
+CREATE TABLE IF NOT EXISTS `courses` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `code` VARCHAR(20) NOT NULL UNIQUE,
   `title` VARCHAR(150) NOT NULL,
@@ -90,10 +92,12 @@ CREATE TABLE `courses` (
   `department_id` INT UNSIGNED NOT NULL,
   `semester` TINYINT UNSIGNED NOT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_courses_dept` (`department_id`),
+  INDEX `idx_courses_sem` (`semester`),
   CONSTRAINT `fk_courses_department` FOREIGN KEY (`department_id`) REFERENCES `departments` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO `courses` (`id`, `code`, `title`, `credit_hours`, `department_id`, `semester`) VALUES
+INSERT IGNORE INTO `courses` (`id`, `code`, `title`, `credit_hours`, `department_id`, `semester`) VALUES
 (1, 'CS-101', 'Introduction to ICT', 3, 1, 1),
 (2, 'CS-102', 'Programming Fundamentals', 4, 1, 1),
 (3, 'CS-103', 'Object Oriented Programming', 4, 1, 2),
@@ -122,19 +126,20 @@ INSERT INTO `courses` (`id`, `code`, `title`, `credit_hours`, `department_id`, `
 (26, 'CS-499', 'Final Year Project - II', 3, 1, 8);
 
 -- 4. COURSE ALLOCATIONS TABLE
-DROP TABLE IF EXISTS `course_allocations`;
-CREATE TABLE `course_allocations` (
+CREATE TABLE IF NOT EXISTS `course_allocations` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `course_id` INT UNSIGNED NOT NULL,
   `faculty_id` INT UNSIGNED NOT NULL,
   `session` VARCHAR(50) NOT NULL DEFAULT 'Fall 2026',
   `allocated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_alloc_course` (`course_id`),
+  INDEX `idx_alloc_faculty` (`faculty_id`),
   CONSTRAINT `fk_alloc_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_alloc_faculty` FOREIGN KEY (`faculty_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
   UNIQUE KEY `uk_course_faculty_session` (`course_id`, `faculty_id`, `session`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO `course_allocations` (`course_id`, `faculty_id`, `session`) VALUES
+INSERT IGNORE INTO `course_allocations` (`course_id`, `faculty_id`, `session`) VALUES
 (17, 2, 'Fall 2026'), -- Dr. Amna -> CS-401 Machine Learning
 (1, 2, 'Fall 2026'),  -- Dr. Amna -> CS-101 Introduction to ICT
 (21, 5, 'Fall 2026'), -- Engr Bilal -> CS-405 Cloud Computing
@@ -144,8 +149,7 @@ INSERT INTO `course_allocations` (`course_id`, `faculty_id`, `session`) VALUES
 (5, 8, 'Fall 2026');  -- Dr Farhan -> CS-201 DSA
 
 -- 5. HANDOUTS & RESOURCE REPOSITORY
-DROP TABLE IF EXISTS `handouts`;
-CREATE TABLE `handouts` (
+CREATE TABLE IF NOT EXISTS `handouts` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `course_id` INT UNSIGNED NOT NULL,
   `uploaded_by` INT UNSIGNED NOT NULL,
@@ -157,34 +161,36 @@ CREATE TABLE `handouts` (
   `current_version` INT UNSIGNED NOT NULL DEFAULT 1,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX `idx_handouts_course` (`course_id`),
+  INDEX `idx_handouts_uploader` (`uploaded_by`),
+  INDEX `idx_handouts_week` (`week_number`),
   CONSTRAINT `fk_handouts_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_handouts_faculty` FOREIGN KEY (`uploaded_by`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 6. RESOURCE VERSIONS TABLE (Non-Destructive Replacement Audit)
-DROP TABLE IF EXISTS `resource_versions`;
-CREATE TABLE `resource_versions` (
+CREATE TABLE IF NOT EXISTS `resource_versions` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `handout_id` INT UNSIGNED NOT NULL,
   `version_number` INT UNSIGNED NOT NULL,
   `file_name` VARCHAR(255) NOT NULL,
   `replacement_reason` TEXT NOT NULL,
   `archived_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_versions_handout` (`handout_id`),
   CONSTRAINT `fk_versions_handout` FOREIGN KEY (`handout_id`) REFERENCES `handouts` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO `handouts` (`id`, `course_id`, `uploaded_by`, `title`, `file_name`, `file_size`, `category`, `week_number`, `current_version`) VALUES
+INSERT IGNORE INTO `handouts` (`id`, `course_id`, `uploaded_by`, `title`, `file_name`, `file_size`, `category`, `week_number`, `current_version`) VALUES
 (1, 17, 2, 'CS401 Week 07: Deep Neural Networks & Backprop', 'CS401_Week07_DNN_Backpropagation_v2.pdf', '3.8 MB', 'Lecture Slide', 7, 2),
 (2, 17, 2, 'CS401 Lab 05: PyTorch Tensors & Loss Convergence', 'CS401_Lab05_PyTorch_Manual.pdf', '1.9 MB', 'Lab Manual', 5, 1),
 (3, 21, 5, 'CS405 Week 06: Kubernetes Cluster Orchestration', 'CS405_Kubernetes_Architecture.pdf', '4.2 MB', 'Lecture Slide', 6, 1),
 (4, 25, 3, 'CS498 FYP-I Formal Progress Defense Guidelines', 'UCMS_FYP1_Defense_Evaluation_Rubric.pdf', '1.1 MB', 'Syllabus', 4, 1);
 
-INSERT INTO `resource_versions` (`handout_id`, `version_number`, `file_name`, `replacement_reason`, `archived_at`) VALUES
+INSERT IGNORE INTO `resource_versions` (`handout_id`, `version_number`, `file_name`, `replacement_reason`, `archived_at`) VALUES
 (1, 1, 'CS401_Week07_DNN_Draft.pdf', 'Updated gradient computation diagram and added PyTorch code sample for tensor autograd.', '2026-11-04 11:30:00');
 
 -- 7. TIMETABLES TABLE (With strict Teacher and Room Conflict Validation)
-DROP TABLE IF EXISTS `timetables`;
-CREATE TABLE `timetables` (
+CREATE TABLE IF NOT EXISTS `timetables` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `course_id` INT UNSIGNED NOT NULL,
   `faculty_id` INT UNSIGNED NOT NULL,
@@ -193,11 +199,14 @@ CREATE TABLE `timetables` (
   `room` VARCHAR(50) NOT NULL,     -- e.g. CS Lab 2, Hall A, Room 104
   `section` VARCHAR(10) NOT NULL DEFAULT 'BSCS-7A',
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_tt_course` (`course_id`),
+  INDEX `idx_tt_faculty` (`faculty_id`),
+  INDEX `idx_tt_schedule` (`day_of_week`, `timeslot`),
   CONSTRAINT `fk_tt_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_tt_faculty` FOREIGN KEY (`faculty_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO `timetables` (`course_id`, `faculty_id`, `day_of_week`, `timeslot`, `room`, `section`) VALUES
+INSERT IGNORE INTO `timetables` (`course_id`, `faculty_id`, `day_of_week`, `timeslot`, `room`, `section`) VALUES
 (17, 2, 'Mon', '08:30 AM - 10:00 AM', 'CS Lab 2', 'BSCS-7A'),
 (21, 5, 'Mon', '10:15 AM - 11:45 AM', 'Room 104', 'BSCS-7A'),
 (17, 2, 'Wed', '08:30 AM - 10:00 AM', 'CS Lab 2', 'BSCS-7A'),
@@ -206,25 +215,34 @@ INSERT INTO `timetables` (`course_id`, `faculty_id`, `day_of_week`, `timeslot`, 
 (8, 6, 'Tue', '08:30 AM - 10:00 AM', 'CS Lab 1', 'BSCS-4A'),
 (5, 8, 'Fri', '09:00 AM - 10:30 AM', 'Room 201', 'BSCS-3A');
 
--- 8. ANNOUNCEMENTS & READ RECEIPTS
-DROP TABLE IF EXISTS `announcements`;
-CREATE TABLE `announcements` (
+-- 8. ANNOUNCEMENTS & READ RECEIPTS (Targeted to University, Department, or Course)
+CREATE TABLE IF NOT EXISTS `announcements` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `title` VARCHAR(255) NOT NULL,
   `content` TEXT NOT NULL,
-  `audience` ENUM('all', 'students', 'teachers', 'cs_only') NOT NULL DEFAULT 'all',
+  `audience` ENUM('all', 'students', 'teachers', 'cs_only', 'department', 'course') NOT NULL DEFAULT 'all',
+  `department_id` INT UNSIGNED DEFAULT NULL,
+  `course_id` INT UNSIGNED DEFAULT NULL,
   `priority` ENUM('normal', 'important', 'urgent') NOT NULL DEFAULT 'normal',
   `author_id` INT UNSIGNED NOT NULL,
   `attachment_name` VARCHAR(255) DEFAULT NULL,
   `attachment_url` VARCHAR(500) DEFAULT NULL,
   `attachment_type` VARCHAR(50) DEFAULT NULL,
   `attachment_size` VARCHAR(50) DEFAULT NULL,
+  `expires_at` DATE DEFAULT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT `fk_ann_author` FOREIGN KEY (`author_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX `idx_ann_audience` (`audience`),
+  INDEX `idx_ann_priority` (`priority`),
+  INDEX `idx_ann_dept` (`department_id`),
+  INDEX `idx_ann_course` (`course_id`),
+  INDEX `idx_ann_created` (`created_at`),
+  CONSTRAINT `fk_ann_author` FOREIGN KEY (`author_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_ann_dept` FOREIGN KEY (`department_id`) REFERENCES `departments` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_ann_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-DROP TABLE IF EXISTS `announcement_reads`;
-CREATE TABLE `announcement_reads` (
+CREATE TABLE IF NOT EXISTS `announcement_reads` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `announcement_id` INT UNSIGNED NOT NULL,
   `user_id` INT UNSIGNED NOT NULL,
@@ -234,14 +252,13 @@ CREATE TABLE `announcement_reads` (
   UNIQUE KEY `uk_ann_user` (`announcement_id`, `user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO `announcements` (`id`, `title`, `content`, `audience`, `priority`, `author_id`, `attachment_name`, `attachment_url`, `attachment_type`, `attachment_size`, `created_at`) VALUES
+INSERT IGNORE INTO `announcements` (`id`, `title`, `content`, `audience`, `priority`, `author_id`, `attachment_name`, `attachment_url`, `attachment_type`, `attachment_size`, `created_at`) VALUES
 (1, 'Midterm Examination Schedule Released - Fall 2026', 'All undergraduate students are advised to download their verified midterm examination slips from the portal. Exams begin Monday, Nov 24, 2026.', 'students', 'urgent', 4, 'Midterm_Exam_Schedule_Fall2026.pdf', 'uploads/announcements/Midterm_Exam_Schedule_Fall2026.pdf', 'document', '245 KB', '2026-11-05 09:00:00'),
 (2, 'Departmental Seminar: Modern LLM Fine-Tuning in PyTorch', 'Dr. Farhan Ali will conduct an intensive 3-hour seminar in CS Lab 2 on Friday at 02:30 PM. All BSCS 7th and 8th semester students are requested to attend.', 'cs_only', 'important', 3, 'LLM_Seminar_Flyer.png', 'campus.jpg', 'image', '1.2 MB', '2026-11-04 14:20:00'),
 (3, 'Faculty Research Grant Applications Due', 'Faculty members are reminded that Higher Education Commission (HEC) National Research Program proposals must be submitted to the ORIC office by Nov 30.', 'teachers', 'normal', 4, NULL, NULL, NULL, NULL, '2026-11-02 11:15:00');
 
--- 9. STUDENT COMPLAINTS & ACADEMIC ISSUE REPORTS (Quota Enforced: Max 3/Week)
-DROP TABLE IF EXISTS `student_reports`;
-CREATE TABLE `student_reports` (
+-- 9. STUDENT GRIEVANCE & ACADEMIC ISSUE REPORTS (Quota Enforced: Max 3/Week)
+CREATE TABLE IF NOT EXISTS `student_reports` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `student_id` INT UNSIGNED NOT NULL,
   `category` ENUM('Timetable Clash', 'Lab Hardware/Software', 'Fee Clearance Issue', 'Course Registration', 'Library Resources', 'Other') NOT NULL,
@@ -250,25 +267,30 @@ CREATE TABLE `student_reports` (
   `status` ENUM('Pending Review', 'Under Investigation', 'Resolved', 'Dismissed') NOT NULL DEFAULT 'Pending Review',
   `admin_notes` TEXT DEFAULT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX `idx_reports_student` (`student_id`),
+  INDEX `idx_reports_status` (`status`),
+  INDEX `idx_reports_created` (`created_at`),
   CONSTRAINT `fk_reports_student` FOREIGN KEY (`student_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO `student_reports` (`id`, `student_id`, `category`, `subject`, `description`, `status`, `created_at`) VALUES
+INSERT IGNORE INTO `student_reports` (`id`, `student_id`, `category`, `subject`, `description`, `status`, `created_at`) VALUES
 (1, 1, 'Lab Hardware/Software', 'CUDA Drivers required on Workstation 14 in CS Lab 2', 'Workstation 14 does not have CUDA toolkit 12.2 installed for PyTorch Deep Learning practicals.', 'Resolved', '2026-11-03 10:15:00');
 
 -- 10. CMS SETTINGS (Public Institutional Website Management)
-DROP TABLE IF EXISTS `cms_settings`;
-CREATE TABLE `cms_settings` (
+CREATE TABLE IF NOT EXISTS `cms_settings` (
   `setting_key` VARCHAR(100) NOT NULL PRIMARY KEY,
   `setting_value` TEXT NOT NULL,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO `cms_settings` (`setting_key`, `setting_value`) VALUES
+INSERT IGNORE INTO `cms_settings` (`setting_key`, `setting_value`) VALUES
 ('stat_faculties', '4 Academic Faculties'),
 ('stat_faculty_members', '48+ Senior Academicians'),
 ('stat_students', '1,200+ Enrolled Scholars'),
 ('stat_labs', '6 High-Performance Labs'),
+('stat_programs', '24+ Degree Programs'),
+('stat_alumni', '96% Graduate Success'),
 ('admission_deadline', 'December 15, 2026'),
 ('admission_term', 'Spring 2027 Admissions'),
 ('campus_contact_phone', '+92 (065) 9200-142'),
@@ -277,20 +299,128 @@ INSERT INTO `cms_settings` (`setting_key`, `setting_value`) VALUES
 ('institution_notice', 'Higher Education Commission (HEC) Recognized & Affiliated Programs');
 
 -- 11. AUDIT LOGS (Tamper-Evident Security Audit Trail)
-DROP TABLE IF EXISTS `audit_logs`;
-CREATE TABLE `audit_logs` (
+CREATE TABLE IF NOT EXISTS `audit_logs` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `user_id` INT UNSIGNED DEFAULT NULL,
   `action` VARCHAR(100) NOT NULL,
   `details` TEXT NOT NULL,
   `ip_address` VARCHAR(45) NOT NULL DEFAULT '127.0.0.1',
+  `user_agent` VARCHAR(255) DEFAULT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_audit_action` (`action`),
+  INDEX `idx_audit_user` (`user_id`),
+  INDEX `idx_audit_created` (`created_at`),
   CONSTRAINT `fk_audit_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT INTO `audit_logs` (`user_id`, `action`, `details`, `ip_address`, `created_at`) VALUES
+INSERT IGNORE INTO `audit_logs` (`user_id`, `action`, `details`, `ip_address`, `created_at`) VALUES
 (4, 'SYSTEM_INIT', 'Initial database schema and academic records successfully seeded.', '127.0.0.1', '2026-11-01 08:00:00'),
 (2, 'RESOURCE_UPDATE', 'Dr. Amna Tariq updated CS-401 Lecture 07 slides to version 2.', '192.168.1.45', '2026-11-04 11:30:00'),
 (4, 'TIMETABLE_ALLOCATION', 'Registrar allocated Room 104 for CS-405 on Monday morning.', '127.0.0.1', '2026-11-05 10:00:00');
+
+-- =====================================================================
+-- NEW MODULE TABLES (STRICT 5-TECHNOLOGY AUDIT & FEATURE ENHANCEMENT)
+-- =====================================================================
+
+-- 12. PASSWORD RESETS TABLE (Secure Token-Based Forgot Password)
+CREATE TABLE IF NOT EXISTS `password_resets` (
+  `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `email` VARCHAR(120) NOT NULL,
+  `token_hash` VARCHAR(64) NOT NULL UNIQUE,
+  `expires_at` DATETIME NOT NULL,
+  `used` TINYINT(1) NOT NULL DEFAULT 0,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_pr_email` (`email`),
+  INDEX `idx_pr_token` (`token_hash`),
+  INDEX `idx_pr_expires` (`expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 13. ASSIGNMENT DEADLINES TABLE (Deadlines Only - No Student Submissions/Grading)
+CREATE TABLE IF NOT EXISTS `assignment_deadlines` (
+  `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `course_id` INT UNSIGNED NOT NULL,
+  `faculty_id` INT UNSIGNED NOT NULL,
+  `title` VARCHAR(255) NOT NULL,
+  `description` TEXT NOT NULL,
+  `due_date` DATE NOT NULL,
+  `due_time` TIME NOT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX `idx_asg_course` (`course_id`),
+  INDEX `idx_asg_faculty` (`faculty_id`),
+  INDEX `idx_asg_due` (`due_date`),
+  CONSTRAINT `fk_asg_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_asg_faculty` FOREIGN KEY (`faculty_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `assignment_deadlines` (`id`, `course_id`, `faculty_id`, `title`, `description`, `due_date`, `due_time`, `created_at`) VALUES
+(1, 17, 2, 'Assignment 2: Convolutional Neural Network Backprop Math', 'Solve derivations for 3x3 kernel cross-correlation and output channel gradient backpropagation. Review lecture 7 slides.', DATE_ADD(CURRENT_DATE, INTERVAL 4 DAY), '23:59:00', NOW()),
+(2, 21, 5, 'Assignment 3: Dockerfile & Multi-Stage Production Build', 'Write optimized Dockerfile for a Python API with non-root user and minimal alpine image size.', DATE_ADD(CURRENT_DATE, INTERVAL 8 DAY), '17:00:00', NOW()),
+(3, 17, 2, 'Assignment 1: PyTorch Linear Regression Modeling', 'Implement custom autograd loop for univariate housing price prediction without high-level optimizers.', DATE_SUB(CURRENT_DATE, INTERVAL 5 DAY), '23:59:00', NOW());
+
+-- 14. QUIZ DEADLINES TABLE (Announcements & Schedule Only - No Quiz Marking/Grading)
+CREATE TABLE IF NOT EXISTS `quiz_deadlines` (
+  `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `course_id` INT UNSIGNED NOT NULL,
+  `faculty_id` INT UNSIGNED NOT NULL,
+  `title` VARCHAR(255) NOT NULL,
+  `description` TEXT NOT NULL,
+  `quiz_date` DATE NOT NULL,
+  `quiz_time` TIME NOT NULL,
+  `room` VARCHAR(50) DEFAULT 'CS Lab 2',
+  `duration_minutes` SMALLINT UNSIGNED NOT NULL DEFAULT 30,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX `idx_quiz_course` (`course_id`),
+  INDEX `idx_quiz_faculty` (`faculty_id`),
+  INDEX `idx_quiz_date` (`quiz_date`),
+  CONSTRAINT `fk_quiz_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_quiz_faculty` FOREIGN KEY (`faculty_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `quiz_deadlines` (`id`, `course_id`, `faculty_id`, `title`, `description`, `quiz_date`, `quiz_time`, `room`, `duration_minutes`, `created_at`) VALUES
+(1, 17, 2, 'Quiz 2: Neural Activation Functions & Loss Optimization', 'Topics include Sigmoid vs ReLU, Cross-Entropy loss derivations, and Adam optimizer hyper-parameters.', DATE_ADD(CURRENT_DATE, INTERVAL 3 DAY), '09:00:00', 'CS Lab 2', 30, NOW()),
+(2, 21, 5, 'Quiz 1: Cloud Virtualization & Container Fundamentals', 'Written conceptual evaluation covering hypervisors, cgroups, namespaces, and OCI image specifications.', DATE_ADD(CURRENT_DATE, INTERVAL 6 DAY), '10:30:00', 'Room 104', 25, NOW()),
+(3, 17, 2, 'Quiz 1: Gradient Descent & Loss Landscapes', 'Conceptual quiz on batch vs stochastic gradient descent with momentum.', DATE_SUB(CURRENT_DATE, INTERVAL 8 DAY), '08:45:00', 'CS Lab 2', 20, NOW());
+
+-- 15. IN-APP NOTIFICATIONS TABLE (Targeted Event Notifications)
+CREATE TABLE IF NOT EXISTS `notifications` (
+  `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `user_id` INT UNSIGNED DEFAULT NULL, -- NULL = broadcast to role/dept/course
+  `role` ENUM('all', 'student', 'teacher', 'hod', 'admin') DEFAULT 'all',
+  `department_id` INT UNSIGNED DEFAULT NULL,
+  `course_id` INT UNSIGNED DEFAULT NULL,
+  `title` VARCHAR(255) NOT NULL,
+  `message` TEXT NOT NULL,
+  `type` ENUM('announcement', 'assignment', 'quiz', 'timetable', 'grievance', 'system') NOT NULL DEFAULT 'system',
+  `link_url` VARCHAR(255) DEFAULT NULL,
+  `is_read` TINYINT(1) NOT NULL DEFAULT 0,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_notif_user` (`user_id`),
+  INDEX `idx_notif_role` (`role`),
+  INDEX `idx_notif_dept` (`department_id`),
+  INDEX `idx_notif_course` (`course_id`),
+  INDEX `idx_notif_created` (`created_at`),
+  CONSTRAINT `fk_notif_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_notif_dept` FOREIGN KEY (`department_id`) REFERENCES `departments` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_notif_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 16. NOTIFICATION READ RECEIPTS (For broadcast/targeted notifications)
+CREATE TABLE IF NOT EXISTS `notification_reads` (
+  `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `notification_id` INT UNSIGNED NOT NULL,
+  `user_id` INT UNSIGNED NOT NULL,
+  `read_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT `fk_nreads_notif` FOREIGN KEY (`notification_id`) REFERENCES `notifications` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_nreads_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  UNIQUE KEY `uk_notif_user` (`notification_id`, `user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `notifications` (`id`, `user_id`, `role`, `department_id`, `course_id`, `title`, `message`, `type`, `link_url`, `created_at`) VALUES
+(1, 1, 'student', 1, 17, 'New Assignment Deadline: CS-401', 'Assignment 2 (CNN Backprop Math) deadline scheduled for 4 days from now.', 'assignment', '#tab-deadlines', NOW()),
+(2, 1, 'student', 1, 17, 'Upcoming Quiz Scheduled: CS-401', 'Quiz 2 on Neural Activation Functions announced for Monday at 09:00 AM in CS Lab 2.', 'quiz', '#tab-deadlines', NOW()),
+(3, NULL, 'student', 1, NULL, 'Midterm Slips Ready for Download', 'Official exam entry slips are now active on the portal update center.', 'announcement', '#tab-updates', NOW()),
+(4, 2, 'teacher', 1, 17, 'Welcome to Semester 7 Faculty Console', 'Review your teaching timetable and scheduled course allocations.', 'system', '#tab-overview', NOW());
 
 SET FOREIGN_KEY_CHECKS = 1;

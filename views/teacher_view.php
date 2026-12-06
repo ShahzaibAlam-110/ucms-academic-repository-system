@@ -83,6 +83,28 @@ $totalCredits = 0;
 foreach ($assignedCourses as $ac) {
     $totalCredits += (int)($ac['credit_hours'] ?? 3);
 }
+
+// Fetch assignment deadlines scheduled by this faculty
+$asgStmt = $pdo->prepare("
+    SELECT a.*, c.code AS course_code, c.title AS course_title
+    FROM assignment_deadlines a
+    JOIN courses c ON a.course_id = c.id
+    WHERE a.faculty_id = :uid
+    ORDER BY a.due_date ASC, a.due_time ASC
+");
+$asgStmt->execute([':uid' => $user['id']]);
+$assignedDeadlines = $asgStmt->fetchAll();
+
+// Fetch quiz deadlines scheduled by this faculty
+$quizStmt = $pdo->prepare("
+    SELECT q.*, c.code AS course_code, c.title AS course_title
+    FROM quiz_deadlines q
+    JOIN courses c ON q.course_id = c.id
+    WHERE q.faculty_id = :uid
+    ORDER BY q.quiz_date ASC, q.quiz_time ASC
+");
+$quizStmt->execute([':uid' => $user['id']]);
+$facultyQuizDeadlines = $quizStmt->fetchAll();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -132,6 +154,9 @@ foreach ($assignedCourses as $ac) {
       <button type="button" onclick="switchFacultyTab('handouts')" id="fac-tab-btn-handouts" class="fac-nav-tab px-3.5 py-2 text-xs font-bold rounded-lg transition-all duration-150 text-slate-600 hover:text-slate-900 hover:bg-white/80">
         Handouts (<?= count($myHandouts); ?>)
       </button>
+      <button type="button" onclick="switchFacultyTab('deadlines')" id="fac-tab-btn-deadlines" class="fac-nav-tab px-3.5 py-2 text-xs font-bold rounded-lg transition-all duration-150 text-slate-600 hover:text-slate-900 hover:bg-white/80">
+        Deadlines (<?= count($assignedDeadlines) + count($facultyQuizDeadlines); ?>)
+      </button>
       <button type="button" onclick="switchFacultyTab('notices')" id="fac-tab-btn-notices" class="fac-nav-tab px-3.5 py-2 text-xs font-bold rounded-lg transition-all duration-150 text-slate-600 hover:text-slate-900 hover:bg-white/80 relative">
         Notices & Inquiries
         <?php if ($pendingInquiriesCount > 0): ?>
@@ -142,6 +167,10 @@ foreach ($assignedCourses as $ac) {
 
     <!-- Zone 3: Faculty Profile, Key Setup & Sign Out -->
     <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+      
+      <!-- In-App Notification Bell & Dropdown -->
+      <?php require __DIR__ . '/../includes/notifications_nav.php'; ?>
+
       <div class="hidden sm:flex flex-col text-right">
         <span class="text-xs font-bold text-slate-800 leading-tight"><?= htmlspecialchars($user['full_name']); ?></span>
         <span class="text-[10px] font-semibold text-slate-500 font-mono"><?= htmlspecialchars($user['designation'] ?? 'Assistant Professor'); ?> · CS</span>
@@ -163,6 +192,7 @@ foreach ($assignedCourses as $ac) {
     <button type="button" onclick="switchFacultyTab('courses')" class="fac-mobile-tab text-xs font-bold px-3 py-1.5 rounded-md text-slate-600 bg-slate-100 shrink-0">Courses</button>
     <button type="button" onclick="switchFacultyTab('timetable')" class="fac-mobile-tab text-xs font-bold px-3 py-1.5 rounded-md text-slate-600 bg-slate-100 shrink-0">Timetable</button>
     <button type="button" onclick="switchFacultyTab('handouts')" class="fac-mobile-tab text-xs font-bold px-3 py-1.5 rounded-md text-slate-600 bg-slate-100 shrink-0">Handouts</button>
+    <button type="button" onclick="switchFacultyTab('deadlines')" class="fac-mobile-tab text-xs font-bold px-3 py-1.5 rounded-md text-slate-600 bg-slate-100 shrink-0">Deadlines (<?= count($assignedDeadlines) + count($facultyQuizDeadlines); ?>)</button>
     <button type="button" onclick="switchFacultyTab('notices')" class="fac-mobile-tab text-xs font-bold px-3 py-1.5 rounded-md text-slate-600 bg-slate-100 shrink-0">Notices</button>
   </div>
 
@@ -599,6 +629,151 @@ foreach ($assignedCourses as $ac) {
 
     </div>
 
+    <!-- =========================================================================
+         TAB 6: ASSIGNMENT & QUIZ DEADLINE MANAGER (Strictly Schedule Only)
+         ========================================================================= -->
+    <div id="fac-pane-deadlines" class="fac-tab-pane hidden space-y-6">
+      
+      <!-- Top Action Bar -->
+      <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-purple-100 text-purple-900">Academic Authority</span>
+            <span class="text-xs font-semibold text-slate-500">Department of Computer Science</span>
+          </div>
+          <h2 class="text-lg sm:text-xl font-black text-slate-900 mt-1">Assignment & Quiz Deadline Manager</h2>
+          <p class="text-xs text-slate-500">Schedule milestone dates and test sessions for your authorized degree courses. (Submissions are collected in class).</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5">
+          <button type="button" onclick="openScheduleAsgModal()" class="px-3.5 py-2 bg-blue-900 hover:bg-blue-950 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer">
+            <svg class="w-4 h-4 text-amber-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+            <span>+ Schedule Assignment</span>
+          </button>
+          <button type="button" onclick="openScheduleQuizModal()" class="px-3.5 py-2 bg-[#800020] hover:bg-[#600018] text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer">
+            <svg class="w-4 h-4 text-amber-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+            <span>+ Announce Quiz</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Live Search & Filtering -->
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+        <div class="relative flex-1 sm:max-w-xs">
+          <input type="text" id="fac-deadline-search" onkeyup="filterFacultyDeadlines()" placeholder="Search deadline title..." class="w-full text-xs pl-8 pr-3 py-2 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none">
+          <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+        </div>
+        <div class="flex items-center gap-2">
+          <select id="fac-deadline-course-filter" onchange="filterFacultyDeadlines()" class="text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none font-bold text-slate-700">
+            <option value="all">All Assigned Courses</option>
+            <?php foreach ($assignedCourses as $ac): ?>
+              <option value="<?= htmlspecialchars($ac['code']); ?>"><?= htmlspecialchars($ac['code']); ?></option>
+            <?php endforeach; ?>
+          </select>
+          <select id="fac-deadline-type-filter" onchange="filterFacultyDeadlines()" class="text-xs py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none font-bold text-slate-700">
+            <option value="all">All Deadlines</option>
+            <option value="assignment">Assignments Only</option>
+            <option value="quiz">Quizzes Only</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Deadlines List Cards -->
+      <div id="faculty-deadlines-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <?php if (empty($assignedDeadlines) && empty($facultyQuizDeadlines)): ?>
+          <div class="col-span-2 py-12 text-center bg-white rounded-2xl border border-dashed border-slate-200">
+            <span class="text-3xl block mb-2">📋</span>
+            <h3 class="text-sm font-black text-slate-800">No Scheduled Deadlines Yet</h3>
+            <p class="text-xs text-slate-500 mt-1">Use the buttons above to announce assignment due dates or quiz testing schedules.</p>
+          </div>
+        <?php else: ?>
+
+          <!-- Assignment Deadlines -->
+          <?php foreach ($assignedDeadlines as $asg): ?>
+            <div class="fac-deadline-card p-5 rounded-2xl border border-slate-200 bg-white shadow-2xs space-y-3"
+                 data-type="assignment"
+                 data-course="<?= htmlspecialchars($asg['course_code']); ?>"
+                 data-title="<?= strtolower(htmlspecialchars($asg['title'] . ' ' . $asg['course_code'])); ?>">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                  <span class="px-2.5 py-1 rounded-lg bg-blue-900 text-white text-xs font-mono font-black"><?= htmlspecialchars($asg['course_code']); ?></span>
+                  <span class="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-amber-100 text-amber-900 border border-amber-200">Assignment Deadline</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" onclick="openEditAssignmentDeadlineModal(<?= (int)$asg['id']; ?>, '<?= htmlspecialchars(addslashes($asg['title'])); ?>', '<?= htmlspecialchars($asg['due_date']); ?>', '<?= htmlspecialchars($asg['due_time']); ?>', '<?= htmlspecialchars(addslashes($asg['description'])); ?>')" class="px-2 py-1 text-[11px] font-bold text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg">
+                    Edit
+                  </button>
+                  <button type="button" onclick="deleteAssignmentDeadline(<?= (int)$asg['id']; ?>, '<?= htmlspecialchars(addslashes($asg['title'])); ?>')" class="px-2 py-1 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg">
+                    Delete
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <h3 class="text-base font-black text-slate-900 leading-snug"><?= htmlspecialchars($asg['title']); ?></h3>
+                <p class="text-xs text-slate-500 mt-0.5"><?= htmlspecialchars($asg['course_title']); ?></p>
+              </div>
+
+              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
+                <?= nl2br(htmlspecialchars($asg['description'])); ?>
+              </div>
+
+              <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                <div class="flex items-center gap-1.5 text-slate-700 font-bold">
+                  <span>📅 Cutoff: <?= date('M d, Y', strtotime($asg['due_date'])); ?></span>
+                  <span>🕒 <?= date('h:i A', strtotime($asg['due_time'])); ?></span>
+                </div>
+                <span class="text-[10px] text-slate-400 font-mono">Posted: <?= date('M d', strtotime($asg['created_at'])); ?></span>
+              </div>
+            </div>
+          <?php endforeach; ?>
+
+          <!-- Quiz Deadlines -->
+          <?php foreach ($facultyQuizDeadlines as $quiz): ?>
+            <div class="fac-deadline-card p-5 rounded-2xl border border-slate-200 bg-white shadow-2xs space-y-3"
+                 data-type="quiz"
+                 data-course="<?= htmlspecialchars($quiz['course_code']); ?>"
+                 data-title="<?= strtolower(htmlspecialchars($quiz['title'] . ' ' . $quiz['course_code'])); ?>">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                  <span class="px-2.5 py-1 rounded-lg bg-blue-900 text-white text-xs font-mono font-black"><?= htmlspecialchars($quiz['course_code']); ?></span>
+                  <span class="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-purple-100 text-purple-900 border border-purple-200">Quiz Testing</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" onclick="openEditQuizDeadlineModal(<?= (int)$quiz['id']; ?>, '<?= htmlspecialchars(addslashes($quiz['title'])); ?>', '<?= htmlspecialchars($quiz['quiz_date']); ?>', '<?= htmlspecialchars($quiz['quiz_time']); ?>', '<?= htmlspecialchars(addslashes($quiz['room'] ?? 'CS Lab 2')); ?>', <?= (int)$quiz['duration_minutes']; ?>, '<?= htmlspecialchars(addslashes($quiz['description'])); ?>')" class="px-2 py-1 text-[11px] font-bold text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg">
+                    Edit
+                  </button>
+                  <button type="button" onclick="deleteQuizDeadline(<?= (int)$quiz['id']; ?>, '<?= htmlspecialchars(addslashes($quiz['title'])); ?>')" class="px-2 py-1 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg">
+                    Delete
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <h3 class="text-base font-black text-slate-900 leading-snug"><?= htmlspecialchars($quiz['title']); ?></h3>
+                <p class="text-xs text-slate-500 mt-0.5"><?= htmlspecialchars($quiz['course_title']); ?></p>
+              </div>
+
+              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
+                <?= nl2br(htmlspecialchars($quiz['description'])); ?>
+              </div>
+
+              <div class="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2 text-slate-700 font-bold">
+                  <span>📅 <?= date('M d, Y', strtotime($quiz['quiz_date'])); ?></span>
+                  <span>🕒 <?= date('h:i A', strtotime($quiz['quiz_time'])); ?></span>
+                  <span>⏱ <?= (int)$quiz['duration_minutes']; ?> Mins</span>
+                </div>
+                <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px]">📍 <?= htmlspecialchars($quiz['room'] ?? 'CS Lab 2'); ?></span>
+              </div>
+            </div>
+          <?php endforeach; ?>
+
+        <?php endif; ?>
+      </div>
+
+    </div>
+
   </main>
 
   <!-- =========================================================================
@@ -653,6 +828,7 @@ foreach ($assignedCourses as $ac) {
 
       <form action="actions.php" method="POST" enctype="multipart/form-data" class="space-y-4">
         <input type="hidden" name="action" value="upload_handout">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
 
         <div>
           <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Target Course *</label>
@@ -698,6 +874,7 @@ foreach ($assignedCourses as $ac) {
       </div>
 
       <form action="change_password.php" method="POST" class="space-y-4">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
         <div>
           <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Current Password *</label>
           <input type="password" name="current_password" class="w-full text-xs p-2.5 border border-slate-300 rounded-lg" required>
@@ -713,6 +890,124 @@ foreach ($assignedCourses as $ac) {
         <div class="flex items-center justify-end gap-2 pt-2">
           <button type="button" onclick="document.getElementById('faculty-profile-modal').classList.add('hidden')" class="px-4 py-2 border border-slate-200 text-xs font-bold text-slate-700 rounded-lg hover:bg-slate-50">Cancel</button>
           <button type="submit" class="px-4 py-2 bg-[#800020] text-white text-xs font-bold rounded-lg hover:bg-[#600018]">Update Key</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 4: SCHEDULE ASSIGNMENT DEADLINE -->
+  <div id="schedule-asg-modal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 border border-slate-200">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+        <div>
+          <span class="text-[10px] font-black uppercase tracking-wider text-amber-700 block">Course Assessment Schedule</span>
+          <h3 class="text-base font-black text-slate-900">Schedule Assignment Deadline</h3>
+        </div>
+        <button type="button" onclick="closeScheduleAsgModal()" class="text-slate-400 hover:text-slate-600 text-lg font-bold">&times;</button>
+      </div>
+
+      <form id="schedule-asg-form" onsubmit="submitScheduleAsg(event)" class="space-y-4">
+        <input type="hidden" name="action" value="create_assignment_deadline">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Target Assigned Course *</label>
+          <select name="course_id" required class="w-full text-xs font-bold p-2.5 border border-slate-300 rounded-lg bg-white">
+            <?php foreach ($assignedCourses as $ac): ?>
+              <option value="<?= (int)$ac['id']; ?>"><?= htmlspecialchars($ac['code']); ?>: <?= htmlspecialchars($ac['title']); ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Assignment Title *</label>
+          <input type="text" name="title" required placeholder="e.g. Assignment 2: Backprop Math Derivation" class="w-full text-xs p-2.5 border border-slate-300 rounded-lg">
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Due Date *</label>
+            <input type="date" name="due_date" required class="w-full text-xs p-2.5 border border-slate-300 rounded-lg">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Cutoff Time *</label>
+            <input type="time" name="due_time" value="23:59" required class="w-full text-xs p-2.5 border border-slate-300 rounded-lg">
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Task Brief & In-Class Submission Details *</label>
+          <textarea name="description" rows="3" required placeholder="Specify requirements, questions to solve, or lecture references..." class="w-full text-xs p-2.5 border border-slate-300 rounded-lg"></textarea>
+          <p class="text-[10px] text-slate-400 mt-1 italic">Note: Handouts/solutions are submitted directly during class or lab sessions.</p>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeScheduleAsgModal()" class="px-4 py-2 border border-slate-200 text-xs font-bold text-slate-700 rounded-lg hover:bg-slate-50">Cancel</button>
+          <button type="submit" id="submit-asg-btn" class="px-5 py-2 bg-blue-900 text-white text-xs font-bold rounded-lg hover:bg-blue-950">Schedule Deadline</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 5: ANNOUNCE QUIZ DEADLINE -->
+  <div id="schedule-quiz-modal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 border border-slate-200">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+        <div>
+          <span class="text-[10px] font-black uppercase tracking-wider text-purple-700 block">Class Assessment</span>
+          <h3 class="text-base font-black text-slate-900">Announce Quiz Schedule</h3>
+        </div>
+        <button type="button" onclick="closeScheduleQuizModal()" class="text-slate-400 hover:text-slate-600 text-lg font-bold">&times;</button>
+      </div>
+
+      <form id="schedule-quiz-form" onsubmit="submitScheduleQuiz(event)" class="space-y-4">
+        <input type="hidden" name="action" value="create_quiz_deadline">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Target Assigned Course *</label>
+          <select name="course_id" required class="w-full text-xs font-bold p-2.5 border border-slate-300 rounded-lg bg-white">
+            <?php foreach ($assignedCourses as $ac): ?>
+              <option value="<?= (int)$ac['id']; ?>"><?= htmlspecialchars($ac['code']); ?>: <?= htmlspecialchars($ac['title']); ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Quiz Title *</label>
+          <input type="text" name="title" required placeholder="e.g. Quiz 2: Vector Space & Gradient Descent" class="w-full text-xs p-2.5 border border-slate-300 rounded-lg">
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Quiz Date *</label>
+            <input type="date" name="quiz_date" required class="w-full text-xs p-2.5 border border-slate-300 rounded-lg">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Start Time *</label>
+            <input type="time" name="quiz_time" value="09:00" required class="w-full text-xs p-2.5 border border-slate-300 rounded-lg">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Room / Lab / Venue *</label>
+            <input type="text" name="room" value="CS Lab 2" required class="w-full text-xs p-2.5 border border-slate-300 rounded-lg">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Duration (Minutes) *</label>
+            <input type="number" name="duration_minutes" value="30" min="5" max="180" required class="w-full text-xs p-2.5 border border-slate-300 rounded-lg">
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Syllabus Coverage / Topics *</label>
+          <textarea name="description" rows="3" required placeholder="Specify topics covered, calculator policy, or instructions..." class="w-full text-xs p-2.5 border border-slate-300 rounded-lg"></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeScheduleQuizModal()" class="px-4 py-2 border border-slate-200 text-xs font-bold text-slate-700 rounded-lg hover:bg-slate-50">Cancel</button>
+          <button type="submit" id="submit-quiz-btn" class="px-5 py-2 bg-[#800020] text-white text-xs font-bold rounded-lg hover:bg-[#600018]">Publish Schedule</button>
         </div>
       </form>
     </div>
@@ -838,6 +1133,160 @@ foreach ($assignedCourses as $ac) {
           submitBtn.disabled = false;
           submitBtn.innerHTML = 'Publish Notice / Update';
         });
+      });
+    }
+
+    // Deadline Modal Handlers
+    function openScheduleAsgModal() {
+      document.getElementById('schedule-asg-modal').classList.remove('hidden');
+    }
+    function closeScheduleAsgModal() {
+      document.getElementById('schedule-asg-modal').classList.add('hidden');
+    }
+    function openScheduleQuizModal() {
+      document.getElementById('schedule-quiz-modal').classList.remove('hidden');
+    }
+    function closeScheduleQuizModal() {
+      document.getElementById('schedule-quiz-modal').classList.add('hidden');
+    }
+
+    function submitScheduleAsg(e) {
+      e.preventDefault();
+      const form = document.getElementById('schedule-asg-form');
+      const btn = document.getElementById('submit-asg-btn');
+      btn.disabled = true;
+      btn.innerText = 'Scheduling...';
+
+      fetch('actions.php', { method: 'POST', body: new FormData(form) })
+        .then(r => r.json())
+        .then(data => {
+          if (data.success) {
+            alert(data.message || 'Assignment deadline scheduled!');
+            location.reload();
+          } else {
+            alert('Error: ' + (data.error || 'Failed to schedule deadline.'));
+            btn.disabled = false;
+            btn.innerText = 'Schedule Deadline';
+          }
+        })
+        .catch(err => {
+          alert('Network error: ' + err.message);
+          btn.disabled = false;
+          btn.innerText = 'Schedule Deadline';
+        });
+    }
+
+    function submitScheduleQuiz(e) {
+      e.preventDefault();
+      const form = document.getElementById('schedule-quiz-form');
+      const btn = document.getElementById('submit-quiz-btn');
+      btn.disabled = true;
+      btn.innerText = 'Publishing...';
+
+      fetch('actions.php', { method: 'POST', body: new FormData(form) })
+        .then(r => r.json())
+        .then(data => {
+          if (data.success) {
+            alert(data.message || 'Quiz schedule published!');
+            location.reload();
+          } else {
+            alert('Error: ' + (data.error || 'Failed to publish quiz schedule.'));
+            btn.disabled = false;
+            btn.innerText = 'Publish Schedule';
+          }
+        })
+        .catch(err => {
+          alert('Network error: ' + err.message);
+          btn.disabled = false;
+          btn.innerText = 'Publish Schedule';
+        });
+    }
+
+    function openEditAssignmentDeadlineModal(id, title, date, time, desc) {
+      document.getElementById('edit-asg-id').value = id;
+      document.getElementById('edit-asg-title').value = title;
+      document.getElementById('edit-asg-date').value = date;
+      document.getElementById('edit-asg-time').value = time;
+      document.getElementById('edit-asg-desc').value = desc;
+      document.getElementById('edit-assignment-deadline-modal').classList.add('open');
+    }
+    function closeEditAssignmentDeadlineModal() {
+      document.getElementById('edit-assignment-deadline-modal').classList.remove('open');
+    }
+
+    function deleteAssignmentDeadline(id, title) {
+      if (!confirm(`Are you sure you want to remove the deadline for "${title}"?`)) return;
+      const fd = new FormData();
+      fd.append('action', 'delete_assignment_deadline');
+      fd.append('csrf_token', '<?= htmlspecialchars(getCsrfToken()); ?>');
+      fd.append('deadline_id', id);
+
+      fetch('actions.php', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(data => {
+          if (data.success) {
+            alert(data.message || 'Assignment deadline removed.');
+            location.reload();
+          } else {
+            alert('Error: ' + (data.error || 'Could not delete deadline.'));
+          }
+        })
+        .catch(err => alert('Network error: ' + err.message));
+    }
+
+    function openEditQuizDeadlineModal(id, title, date, time, room, duration, desc) {
+      document.getElementById('edit-quiz-id').value = id;
+      document.getElementById('edit-quiz-title').value = title;
+      document.getElementById('edit-quiz-date').value = date;
+      document.getElementById('edit-quiz-time').value = time;
+      document.getElementById('edit-quiz-room').value = room;
+      document.getElementById('edit-quiz-duration').value = duration;
+      document.getElementById('edit-quiz-desc').value = desc;
+      document.getElementById('edit-quiz-deadline-modal').classList.add('open');
+    }
+    function closeEditQuizDeadlineModal() {
+      document.getElementById('edit-quiz-deadline-modal').classList.remove('open');
+    }
+
+    function deleteQuizDeadline(id, title) {
+      if (!confirm(`Are you sure you want to delete the schedule for "${title}"?`)) return;
+      const fd = new FormData();
+      fd.append('action', 'delete_quiz_deadline');
+      fd.append('csrf_token', '<?= htmlspecialchars(getCsrfToken()); ?>');
+      fd.append('quiz_id', id);
+
+      fetch('actions.php', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(data => {
+          if (data.success) {
+            alert(data.message || 'Quiz schedule removed.');
+            location.reload();
+          } else {
+            alert('Error: ' + (data.error || 'Could not delete schedule.'));
+          }
+        })
+        .catch(err => alert('Network error: ' + err.message));
+    }
+
+    function filterFacultyDeadlines() {
+      const search = (document.getElementById('fac-deadline-search')?.value || '').toLowerCase().trim();
+      const course = document.getElementById('fac-deadline-course-filter')?.value || 'all';
+      const type = document.getElementById('fac-deadline-type-filter')?.value || 'all';
+
+      document.querySelectorAll('.fac-deadline-card').forEach(card => {
+        const itemType = card.dataset.type;
+        const itemCourse = card.dataset.course;
+        const itemTitle = card.dataset.title || '';
+
+        const matchSearch = !search || itemTitle.includes(search);
+        const matchCourse = course === 'all' || itemCourse === course;
+        const matchType = type === 'all' || itemType === type;
+
+        if (matchSearch && matchCourse && matchType) {
+          card.classList.remove('hidden');
+        } else {
+          card.classList.add('hidden');
+        }
       });
     }
   </script>

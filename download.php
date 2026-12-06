@@ -2,28 +2,24 @@
 /**
  * UCMS Academic Repository & Management System
  * Authenticated Handout & Document Download Engine
+ * Pure PHP 8+ PDO & MySQL with strict authorization and path traversal prevention.
  */
 
 declare(strict_types=1);
-session_start();
 
-require_once __DIR__ . '/config/db.php';
+require_once __DIR__ . '/includes/auth.php';
 
-// Authentication requirement
-if (!isset($_SESSION['user'])) {
-    http_response_code(401);
-    die('Authentication required. Please sign in to access official institutional materials.');
-}
+sendSecurityHeaders();
 
-$currentUser    = $_SESSION['user'];
+$currentUser = requireAuth('index.php');
 $handoutId      = (int)($_GET['id'] ?? 0);
 $announcementId = (int)($_GET['announcement_id'] ?? 0);
 
 $pdo = Database::getConnection();
 
-// -------------------------------------------------------------
+// =============================================================
 // CASE A: DOWNLOAD ANNOUNCEMENT ATTACHMENT
-// -------------------------------------------------------------
+// =============================================================
 if ($announcementId > 0) {
     $stmt = $pdo->prepare("SELECT * FROM announcements WHERE id = :id LIMIT 1");
     $stmt->execute([':id' => $announcementId]);
@@ -34,32 +30,53 @@ if ($announcementId > 0) {
         die('No attachment found for this notification.');
     }
 
-    // Audit download
-    try {
-        $audit = $pdo->prepare("INSERT INTO audit_logs (user_id, action, details) VALUES (:uid, 'ANNOUNCEMENT_DOWNLOAD', :details)");
-        $audit->execute([
-            ':uid'     => $currentUser['id'],
-            ':details' => "Downloaded announcement attachment: {$ann['attachment_name']} (Notice #{$announcementId}: {$ann['title']})"
-        ]);
-    } catch (Exception $e) {}
+    // Role & Audience Authorization Check
+    $userRole = $currentUser['role'];
+    $userDept = $currentUser['department_id'];
 
-    $filePath = __DIR__ . '/' . ltrim($ann['attachment_url'], '/');
-    if (file_exists($filePath) && is_readable($filePath)) {
-        $mime = mime_content_type($filePath) ?: 'application/octet-stream';
-        $downloadName = $ann['attachment_name'] ?: basename($filePath);
+    if ($ann['audience'] === 'teachers' && $userRole === 'student') {
+        http_response_code(403);
+        die('Access denied: This document is restricted to institutional faculty members.');
+    }
+
+    if ($ann['audience'] === 'cs_only' && $userDept !== 1 && $userRole !== 'admin') {
+        http_response_code(403);
+        die('Access denied: This circular is restricted to the Department of Computer Science.');
+    }
+
+    if (!empty($ann['department_id']) && $ann['department_id'] != $userDept && $userRole !== 'admin') {
+        http_response_code(403);
+        die('Access denied: This circular is restricted to another academic department.');
+    }
+
+    // Audit download
+    logAudit(
+        $pdo, 
+        $currentUser['id'], 
+        'ANNOUNCEMENT_DOWNLOAD', 
+        "Downloaded notice attachment: {$ann['attachment_name']} (Notice #{$announcementId}: {$ann['title']})"
+    );
+
+    // Path traversal prevention: resolve canonical path
+    $realUploadsBase = realpath(__DIR__ . '/uploads/announcements');
+    $requestedPath   = realpath(__DIR__ . '/' . ltrim($ann['attachment_url'], '/'));
+
+    if ($requestedPath && $realUploadsBase && str_starts_with($requestedPath, $realUploadsBase) && is_readable($requestedPath)) {
+        $mime = mime_content_type($requestedPath) ?: 'application/octet-stream';
+        $downloadName = $ann['attachment_name'] ?: basename($requestedPath);
 
         header('Content-Description: File Transfer');
         header('Content-Type: ' . $mime);
         header('Content-Disposition: attachment; filename="' . basename($downloadName) . '"');
         header('Expires: 0');
-        header('Cache-Control: must-revalidate');
+        header('Cache-Control: private, must-revalidate');
         header('Pragma: public');
-        header('Content-Length: ' . filesize($filePath));
-        readfile($filePath);
+        header('Content-Length: ' . filesize($requestedPath));
+        readfile($requestedPath);
         exit;
     }
 
-    // Fallback: Generate informative notification slip
+    // Fallback: Generate structured notification text slip
     header('Content-Type: text/plain; charset=UTF-8');
     header('Content-Disposition: attachment; filename="' . ($ann['attachment_name'] ?: 'notice_slip.txt') . '"');
     echo "================================================================================\n";
@@ -71,7 +88,7 @@ if ($announcementId > 0) {
     echo "Priority      : " . strtoupper($ann['priority']) . "\n";
     echo "Audience      : " . strtoupper($ann['audience']) . "\n";
     echo "Date Issued   : " . $ann['created_at'] . "\n";
-    echo "Attachment    : " . ($ann['attachment_name'] ?? 'None') . "\n";
+    echo "Attachment    : " . ($ann['attachment_name'] ?? 'Notice Document') . "\n";
     echo "Downloaded By : " . $currentUser['full_name'] . " (" . strtoupper($currentUser['role']) . ")\n\n";
     echo "NOTICE DETAILS:\n";
     echo "--------------------------------------------------------------------------------\n";
@@ -79,17 +96,18 @@ if ($announcementId > 0) {
     exit;
 }
 
-// -------------------------------------------------------------
+// =============================================================
 // CASE B: DOWNLOAD COURSE HANDOUT
-// -------------------------------------------------------------
+// =============================================================
 if ($handoutId <= 0) {
     http_response_code(400);
     die('Invalid document identification parameter.');
 }
 
-// Fetch handout with course details
+// Fetch handout with course and department details
 $stmt = $pdo->prepare("
-    SELECT h.*, c.code AS course_code, c.title AS course_title, c.semester, d.name AS department_name, u.full_name AS instructor_name
+    SELECT h.*, c.code AS course_code, c.title AS course_title, c.semester, c.department_id AS course_dept_id,
+           d.name AS department_name, u.full_name AS instructor_name
     FROM handouts h
     JOIN courses c ON h.course_id = c.id
     LEFT JOIN departments d ON c.department_id = d.id
@@ -105,31 +123,35 @@ if (!$handout) {
     die('The requested academic document was not found or has been retired.');
 }
 
-// Audit the download
-try {
-    $auditStmt = $pdo->prepare("
-        INSERT INTO audit_logs (user_id, action, details, ip_address)
-        VALUES (:uid, 'HANDOUT_DOWNLOAD', :details, :ip)
-    ");
-    $auditStmt->execute([
-        ':uid'     => $currentUser['id'],
-        ':details' => "Downloaded handout: {$handout['title']} ({$handout['course_code']} v{$handout['current_version']})",
-        ':ip'      => $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'
-    ]);
-} catch (Exception $e) {
-    // Non-blocking audit failure
+// Authorization check: Verify user has permission to access this department's resources
+$userRole = $currentUser['role'];
+$userDept = $currentUser['department_id'];
+
+if ($userRole === 'student' && $userDept && $userDept != $handout['course_dept_id']) {
+    http_response_code(403);
+    die('Access denied: You are not authorized to download course resources from other departments.');
 }
 
-$fileName = $handout['file_name'];
-$filePath = __DIR__ . '/uploads/documents/' . basename($fileName);
+// Audit download
+logAudit(
+    $pdo, 
+    $currentUser['id'], 
+    'HANDOUT_DOWNLOAD', 
+    "Downloaded handout: {$handout['title']} ({$handout['course_code']} v{$handout['current_version']})"
+);
 
-// If real physical file exists on disk, stream it directly
-if (file_exists($filePath) && is_readable($filePath)) {
+$fileName = basename($handout['file_name']);
+$realUploadsBase = realpath(__DIR__ . '/uploads/documents');
+$filePath = realpath(__DIR__ . '/uploads/documents/' . $fileName);
+
+// If real physical file exists on disk within uploads/documents, stream it safely
+if ($filePath && $realUploadsBase && str_starts_with($filePath, $realUploadsBase) && is_readable($filePath)) {
+    $mime = mime_content_type($filePath) ?: 'application/octet-stream';
     header('Content-Description: File Transfer');
-    header('Content-Type: application/octet-stream');
+    header('Content-Type: ' . $mime);
     header('Content-Disposition: attachment; filename="' . basename($fileName) . '"');
     header('Expires: 0');
-    header('Cache-Control: must-revalidate');
+    header('Cache-Control: private, must-revalidate');
     header('Pragma: public');
     header('Content-Length: ' . filesize($filePath));
     readfile($filePath);
@@ -142,7 +164,6 @@ if (!str_ends_with(strtolower($safeDownloadName), '.pdf')) {
     $safeDownloadName .= '.pdf';
 }
 
-// Construct authentic institutional document text
 $content = "================================================================================\n";
 $content .= "       UNIVERSITY COLLEGE OF MANAGEMENT AND SCIENCES (UCMS), KHANEWAL\n";
 $content .= "              Official Academic Repository & Resource System\n";
@@ -168,14 +189,10 @@ $content .= "This certified academic handout contains verified institutional ins
 $content .= "materials for " . $handout['course_title'] . " as approved by the UCMS Academic Council.\n\n";
 $content .= "1. OBJECTIVES & CORE COMPETENCIES:\n";
 $content .= "   - Master the foundational theoretical principles of " . $handout['title'] . ".\n";
-$content .= "   - Execute practical laboratory assignments and algorithmic analysis in accordance\n";
-$content .= "     with modern industry frameworks.\n";
+$content .= "   - Review weekly lecture slides and lab guidelines prior to academic sessions.\n";
 $content .= "   - Adhere strictly to the Khanewal Campus Honor Code regarding academic integrity.\n\n";
-$content .= "2. INSTRUCTOR DIRECTIVE:\n";
-$content .= "   - Scholars must review all weekly slide decks prior to laboratory sessions.\n";
-$content .= "   - Graded weekly deliverables must be submitted via the student console before the deadline.\n\n";
 $content .= "================================================================================\n";
-$content .= "           © 2026 UCMS Khanewal · All Institutional Rights Reserved.\n";
+$content .= "           © " . date('Y') . " UCMS Khanewal · All Institutional Rights Reserved.\n";
 $content .= "================================================================================\n";
 
 header('Content-Type: application/octet-stream');
@@ -185,4 +202,3 @@ header('Cache-Control: private, must-revalidate, post-check=0, pre-check=0');
 header('Pragma: public');
 echo $content;
 exit;
-

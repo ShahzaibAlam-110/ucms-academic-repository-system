@@ -209,6 +209,7 @@
 
             <!-- Login Form -->
             <form action="login.php" method="POST" id="portal-login-form">
+              <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()); ?>">
               <input type="hidden" name="role" id="login-role-input" value="student">
 
               <div style="margin-bottom:1rem;">
@@ -222,6 +223,9 @@
                   <button type="button" id="toggle-password-btn" style="background:none; border:none; font-size:0.75rem; color:#1e3a8a; font-weight:700; cursor:pointer;">👁 Show</button>
                 </div>
                 <input type="password" name="password" id="login-password" class="ucms-input" placeholder="Enter security password" value="" required autocomplete="current-password">
+                <div style="display:flex; justify-content:flex-end; margin-top:0.35rem;">
+                  <a href="forgot_password.php" style="font-size:0.75rem; color:#1e3a8a; font-weight:700; text-decoration:none;">Forgot Password?</a>
+                </div>
               </div>
 
               <button type="submit" class="ucms-btn ucms-btn-primary" style="width:100%; padding:0.75rem; font-size:0.9375rem; background:#1e3a8a;">

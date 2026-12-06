@@ -28,7 +28,8 @@ $tables = $pdo->query("SHOW TABLES")->fetchAll(PDO::FETCH_COLUMN);
 $expectedTables = [
     'departments', 'users', 'courses', 'course_allocations', 
     'handouts', 'resource_versions', 'timetables', 'announcements', 
-    'announcement_reads', 'student_reports', 'cms_settings', 'audit_logs'
+    'announcement_reads', 'student_reports', 'cms_settings', 'audit_logs',
+    'password_resets', 'assignment_deadlines', 'quiz_deadlines', 'notifications', 'notification_reads'
 ];
 foreach ($expectedTables as $t) {
     assertTest("Table exists: {$t}", in_array($t, $tables, true));

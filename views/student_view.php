@@ -8,15 +8,17 @@
 $user = $_SESSION['user'];
 $pdo = Database::getConnection();
 
-// Fetch announcements with read status
+// Fetch announcements with read status (respecting department & expiration date)
 $annQuery = $pdo->prepare("
     SELECT a.*, (ar.id IS NOT NULL) AS is_read
     FROM announcements a
     LEFT JOIN announcement_reads ar ON a.id = ar.announcement_id AND ar.user_id = :uid
-    WHERE a.audience IN ('all', 'students', 'cs_only')
-    ORDER BY a.created_at DESC
+    WHERE a.audience IN ('all', 'students', 'cs_only', 'department', 'course')
+      AND (a.department_id IS NULL OR a.department_id = :did)
+      AND (a.expires_at IS NULL OR a.expires_at >= CURDATE())
+    ORDER BY FIELD(a.priority, 'urgent', 'important', 'normal'), a.created_at DESC
 ");
-$annQuery->execute([':uid' => $user['id']]);
+$annQuery->execute([':uid' => $user['id'], ':did' => $user['department_id'] ?? 1]);
 $announcements = $annQuery->fetchAll();
 
 $unreadCount = 0;
@@ -59,6 +61,30 @@ $ttQuery = $pdo->prepare("
 ");
 $ttQuery->execute([':did' => $user['department_id'] ?? 1, ':sem' => $currentSemester]);
 $timetables = $ttQuery->fetchAll();
+
+// Fetch assignment deadlines for student's enrolled courses (Strictly schedule & brief - No submissions/grading)
+$asgStmt = $pdo->prepare("
+    SELECT a.*, c.code AS course_code, c.title AS course_title, u.full_name AS instructor_name
+    FROM assignment_deadlines a
+    JOIN courses c ON a.course_id = c.id
+    LEFT JOIN users u ON a.faculty_id = u.id
+    WHERE c.department_id = :did AND c.semester = :sem
+    ORDER BY a.due_date ASC, a.due_time ASC
+");
+$asgStmt->execute([':did' => $user['department_id'] ?? 1, ':sem' => $currentSemester]);
+$assignmentDeadlines = $asgStmt->fetchAll();
+
+// Fetch quiz deadlines for student's enrolled courses (Schedule & venue only - No submissions/grading)
+$quizStmt = $pdo->prepare("
+    SELECT q.*, c.code AS course_code, c.title AS course_title, u.full_name AS instructor_name
+    FROM quiz_deadlines q
+    JOIN courses c ON q.course_id = c.id
+    LEFT JOIN users u ON q.faculty_id = u.id
+    WHERE c.department_id = :did AND c.semester = :sem
+    ORDER BY q.quiz_date ASC, q.quiz_time ASC
+");
+$quizStmt->execute([':did' => $user['department_id'] ?? 1, ':sem' => $currentSemester]);
+$quizDeadlines = $quizStmt->fetchAll();
 
 // Check recent report quota in past 7 days
 $quotaQuery = $pdo->prepare("
@@ -151,15 +177,26 @@ $bookmarks = [
         <span>Timetable</span>
       </button>
 
+      <button type="button" onclick="switchStudentTab('deadlines')" id="tab-btn-deadlines" class="student-tab-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer whitespace-nowrap text-slate-700 hover:text-blue-950 hover:bg-white/80">
+        <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+        <span>Deadlines</span>
+        <?php $totD = count($assignmentDeadlines) + count($quizDeadlines); if ($totD > 0): ?>
+          <span class="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-blue-700 text-white"><?= $totD; ?></span>
+        <?php endif; ?>
+      </button>
+
       <button type="button" onclick="switchStudentTab('bookmarks')" id="tab-btn-bookmarks" class="student-tab-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer whitespace-nowrap text-slate-700 hover:text-blue-950 hover:bg-white/80">
         <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"></path></svg>
         <span>Bookmarks (<?= count($bookmarks); ?>)</span>
       </button>
     </nav>
 
-    <!-- Zone 3: Profile Capsule & Sign Out -->
+    <!-- Zone 3: Profile Capsule, Notifications & Sign Out -->
     <div class="flex items-center gap-2 sm:gap-3.5 shrink-0">
       
+      <!-- In-App Notification Bell & Dropdown -->
+      <?php require __DIR__ . '/../includes/notifications_nav.php'; ?>
+
       <!-- Student User Capsule Button (Opens Profile Modal) -->
       <button type="button" onclick="openStudentProfileModal()" class="flex items-center gap-2.5 p-1.5 sm:px-3 sm:py-1.5 bg-slate-100/90 hover:bg-slate-200/90 rounded-xl border border-slate-200 transition-colors text-left cursor-pointer group shadow-2xs">
         <div class="w-8 h-8 rounded-full border border-amber-600 overflow-hidden bg-white shrink-0 flex items-center justify-center">
@@ -196,6 +233,7 @@ $bookmarks = [
     <button onclick="switchStudentTab('updates'); toggleMobileDrawer();" class="w-full text-left px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 rounded-lg">Update Center (<?= $unreadCount; ?>)</button>
     <button onclick="switchStudentTab('courses'); toggleMobileDrawer();" class="w-full text-left px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 rounded-lg">Enrolled Courses</button>
     <button onclick="switchStudentTab('timetable'); toggleMobileDrawer();" class="w-full text-left px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 rounded-lg">Timetable</button>
+    <button onclick="switchStudentTab('deadlines'); toggleMobileDrawer();" class="w-full text-left px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 rounded-lg">Deadlines (<?= $totD; ?>)</button>
     <button onclick="switchStudentTab('bookmarks'); toggleMobileDrawer();" class="w-full text-left px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 rounded-lg">Bookmarks (<?= count($bookmarks); ?>)</button>
     <div class="pt-2 border-t border-slate-100 flex gap-2">
       <button onclick="openStudentProfileModal(); toggleMobileDrawer();" class="flex-1 py-2 text-xs font-bold bg-slate-100 rounded-lg text-slate-800">My Profile</button>
@@ -631,6 +669,155 @@ $bookmarks = [
       </div>
     </div>
 
+    <!-- =========================================================================
+         TAB 6: ASSIGNMENT & QUIZ DEADLINES (Strictly Schedule Tracker - No Submissions/Marks)
+         ========================================================================= -->
+    <div id="tab-content-deadlines" class="tab-content hidden space-y-6">
+      <div class="bg-white rounded-2xl sm:rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-6">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-900">Academic Schedule Tracker</span>
+              <span class="text-xs font-semibold text-slate-500">Semester <?= htmlspecialchars((string)($user['semester'] ?? 7)); ?></span>
+            </div>
+            <h2 class="text-xl font-black text-blue-950 mt-1">Assignment & Quiz Deadlines</h2>
+            <p class="text-xs text-slate-500">Official milestone dates and test schedules published by your assigned course instructors.</p>
+          </div>
+
+          <!-- Live Search & Filtering Bar -->
+          <div class="flex flex-wrap items-center gap-2.5">
+            <div class="relative">
+              <input type="text" id="student-deadline-search" onkeyup="filterStudentDeadlines()" placeholder="Search title or course..." class="text-xs pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 w-44 sm:w-52">
+              <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+            </div>
+
+            <select id="student-deadline-course-filter" onchange="filterStudentDeadlines()" class="text-xs py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none font-bold text-slate-700">
+              <option value="all">All Courses</option>
+              <?php foreach ($enrolledCourses as $ec): ?>
+                <option value="<?= htmlspecialchars($ec['code']); ?>"><?= htmlspecialchars($ec['code']); ?></option>
+              <?php endforeach; ?>
+            </select>
+
+            <select id="student-deadline-type-filter" onchange="filterStudentDeadlines()" class="text-xs py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none font-bold text-slate-700">
+              <option value="all">All Deadlines</option>
+              <option value="assignment">Assignments Only</option>
+              <option value="quiz">Quizzes Only</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Deadlines List / Cards -->
+        <div id="student-deadlines-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <?php if (empty($assignmentDeadlines) && empty($quizDeadlines)): ?>
+            <div class="col-span-2 py-12 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+              <span class="text-3xl block mb-2">📅</span>
+              <h3 class="text-sm font-black text-slate-800">No Active Deadlines Announced</h3>
+              <p class="text-xs text-slate-500 mt-1">Your instructors have not scheduled upcoming assignments or quizzes for this term yet.</p>
+            </div>
+          <?php else: ?>
+
+            <!-- Assignment Deadlines -->
+            <?php foreach ($assignmentDeadlines as $asg): 
+              $dueDateTs = strtotime($asg['due_date'] . ' ' . $asg['due_time']);
+              $nowTs = time();
+              $daysLeft = (int)ceil(($dueDateTs - $nowTs) / 86400);
+              $isPast = $dueDateTs < $nowTs;
+            ?>
+              <div class="deadline-item-card p-5 rounded-2xl border border-slate-200 bg-[#f8fafc] hover:bg-white hover:border-slate-300 transition-all space-y-3"
+                   data-type="assignment" 
+                   data-course="<?= htmlspecialchars($asg['course_code']); ?>"
+                   data-title="<?= strtolower(htmlspecialchars($asg['title'] . ' ' . $asg['course_code'] . ' ' . $asg['course_title'])); ?>">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-1 rounded-lg bg-blue-900 text-white text-xs font-mono font-black"><?= htmlspecialchars($asg['course_code']); ?></span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-amber-100 text-amber-900 border border-amber-200">Assignment</span>
+                  </div>
+                  <?php if ($isPast): ?>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-700">Past Due</span>
+                  <?php elseif ($daysLeft <= 1): ?>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-200 animate-pulse">Due in <?= max(0, $daysLeft); ?> Day</span>
+                  <?php else: ?>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Due in <?= $daysLeft; ?> Days</span>
+                  <?php endif; ?>
+                </div>
+
+                <div>
+                  <h3 class="text-base font-black text-slate-900 leading-snug"><?= htmlspecialchars($asg['title']); ?></h3>
+                  <div class="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
+                    <span>Course: <strong><?= htmlspecialchars($asg['course_title']); ?></strong></span>
+                    <span>·</span>
+                    <span>Faculty: <strong><?= htmlspecialchars($asg['instructor_name'] ?? 'Instructor'); ?></strong></span>
+                  </div>
+                </div>
+
+                <div class="p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-700 leading-relaxed">
+                  <?= nl2br(htmlspecialchars($asg['description'])); ?>
+                </div>
+
+                <div class="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+                  <div class="flex items-center gap-1.5 text-slate-600 font-medium">
+                    <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                    <span>Cutoff: <strong class="text-slate-800"><?= date('D, M d, Y', strtotime($asg['due_date'])); ?></strong> at <?= date('h:i A', strtotime($asg['due_time'])); ?></span>
+                  </div>
+                  <span class="text-[10px] font-bold text-slate-400 italic">In-Class / Lab Hand-in</span>
+                </div>
+              </div>
+            <?php endforeach; ?>
+
+            <!-- Quiz Deadlines -->
+            <?php foreach ($quizDeadlines as $quiz): 
+              $quizDateTs = strtotime($quiz['quiz_date'] . ' ' . $quiz['quiz_time']);
+              $nowTs = time();
+              $daysLeft = (int)ceil(($quizDateTs - $nowTs) / 86400);
+              $isPast = $quizDateTs < $nowTs;
+            ?>
+              <div class="deadline-item-card p-5 rounded-2xl border border-slate-200 bg-[#f8fafc] hover:bg-white hover:border-slate-300 transition-all space-y-3"
+                   data-type="quiz" 
+                   data-course="<?= htmlspecialchars($quiz['course_code']); ?>"
+                   data-title="<?= strtolower(htmlspecialchars($quiz['title'] . ' ' . $quiz['course_code'] . ' ' . $quiz['course_title'])); ?>">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-1 rounded-lg bg-blue-900 text-white text-xs font-mono font-black"><?= htmlspecialchars($quiz['course_code']); ?></span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-purple-100 text-purple-900 border border-purple-200">Scheduled Quiz</span>
+                  </div>
+                  <?php if ($isPast): ?>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-700">Concluded</span>
+                  <?php elseif ($daysLeft <= 1): ?>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-200 animate-pulse">Tomorrow</span>
+                  <?php else: ?>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200">In <?= $daysLeft; ?> Days</span>
+                  <?php endif; ?>
+                </div>
+
+                <div>
+                  <h3 class="text-base font-black text-slate-900 leading-snug"><?= htmlspecialchars($quiz['title']); ?></h3>
+                  <div class="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
+                    <span>Course: <strong><?= htmlspecialchars($quiz['course_title']); ?></strong></span>
+                    <span>·</span>
+                    <span>Instructor: <strong><?= htmlspecialchars($quiz['instructor_name'] ?? 'Faculty'); ?></strong></span>
+                  </div>
+                </div>
+
+                <div class="p-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-700 leading-relaxed">
+                  <?= nl2br(htmlspecialchars($quiz['description'])); ?>
+                </div>
+
+                <div class="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div class="flex items-center gap-2 text-slate-600 font-medium">
+                    <span>📅 <strong class="text-slate-800"><?= date('D, M d, Y', strtotime($quiz['quiz_date'])); ?></strong></span>
+                    <span>🕒 <?= date('h:i A', strtotime($quiz['quiz_time'])); ?></span>
+                    <span>⏱ <?= (int)$quiz['duration_minutes']; ?> Mins</span>
+                  </div>
+                  <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px]">📍 <?= htmlspecialchars($quiz['room'] ?? 'CS Lab 2'); ?></span>
+                </div>
+              </div>
+            <?php endforeach; ?>
+
+          <?php endif; ?>
+        </div>
+      </div>
+    </div>
+
   </main>
 
   <!-- =========================================================================
@@ -856,6 +1043,28 @@ $bookmarks = [
         alert('Transmission error. Please check server connection.');
       });
     });
+
+    function filterStudentDeadlines() {
+      const search = (document.getElementById('student-deadline-search')?.value || '').toLowerCase().trim();
+      const course = document.getElementById('student-deadline-course-filter')?.value || 'all';
+      const type = document.getElementById('student-deadline-type-filter')?.value || 'all';
+
+      document.querySelectorAll('.deadline-item-card').forEach(card => {
+        const itemType = card.dataset.type;
+        const itemCourse = card.dataset.course;
+        const itemTitle = card.dataset.title || '';
+
+        const matchSearch = !search || itemTitle.includes(search);
+        const matchCourse = course === 'all' || itemCourse === course;
+        const matchType = type === 'all' || itemType === type;
+
+        if (matchSearch && matchCourse && matchType) {
+          card.classList.remove('hidden');
+        } else {
+          card.classList.add('hidden');
+        }
+      });
+    }
 
     // Handle Password Change in Modal
     document.getElementById('student-modal-password-form').addEventListener('submit', function(e) {

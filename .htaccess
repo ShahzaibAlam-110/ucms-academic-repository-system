@@ -10,11 +10,15 @@ AddDefaultCharset UTF-8
 
 # Protect sensitive files and directories
 <FilesMatch "^\.(git|env|user\.ini|htaccess)">
-    Order allow,deny
-    Deny from all
+    Require all denied
 </FilesMatch>
 
-<Files "database.sql">
-    Order allow,deny
-    Deny from all
-</Files>
+<FilesMatch "^(database\.sql|migrate\.php|test_system\.php|composer\.(json|lock)|package(-lock)?\.json)$">
+    Require all denied
+</FilesMatch>
+
+# Block direct HTTP access to internal config and logs directories
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(config|logs)/ - [F,L]
+</IfModule>

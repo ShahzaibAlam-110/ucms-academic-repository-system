@@ -3,6 +3,25 @@
  * Pure Vanilla JavaScript (Zero external dependencies)
  */
 
+// Global CSRF Auto-Injector for all POST fetch() calls
+(function () {
+  const originalFetch = window.fetch;
+  window.fetch = function (resource, init) {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    const token = meta ? meta.getAttribute('content') : '';
+    if (token && init && (init.method || 'GET').toUpperCase() === 'POST') {
+      init.headers = new Headers(init.headers || {});
+      if (!init.headers.has('X-CSRF-Token')) {
+        init.headers.set('X-CSRF-Token', token);
+      }
+      if (init.body instanceof FormData && !init.body.has('csrf_token')) {
+        init.body.append('csrf_token', token);
+      }
+    }
+    return originalFetch.call(this, resource, init);
+  };
+})();
+
 document.addEventListener('DOMContentLoaded', () => {
   // 1. Mobile Hamburger Drawer
   const hamburger = document.getElementById('ucms-hamburger-btn');
@@ -336,7 +355,189 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   });
+
+  // 14. Edit Announcement Form AJAX Handler
+  const editAnnForm = document.getElementById('edit-announcement-form');
+  if (editAnnForm) {
+    editAnnForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const res = await fetch('actions.php', { method: 'POST', body: new FormData(editAnnForm) });
+        const data = await res.json();
+        if (data.success) {
+          alert(data.message || 'Notice updated successfully!');
+          window.location.reload();
+        } else {
+          alert('Error: ' + (data.error || 'Failed to update circular.'));
+        }
+      } catch (err) {
+        alert('Network error updating circular.');
+      }
+    });
+  }
+
+  // 15. Edit Assignment Deadline Form AJAX Handler
+  const editAsgForm = document.getElementById('edit-assignment-deadline-form');
+  if (editAsgForm) {
+    editAsgForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const res = await fetch('actions.php', { method: 'POST', body: new FormData(editAsgForm) });
+        const data = await res.json();
+        if (data.success) {
+          alert(data.message || 'Assignment deadline updated successfully!');
+          window.location.reload();
+        } else {
+          alert('Error: ' + (data.error || 'Failed to update assignment deadline.'));
+        }
+      } catch (err) {
+        alert('Network error updating deadline.');
+      }
+    });
+  }
+
+  // 16. Edit Quiz Deadline Form AJAX Handler
+  const editQuizForm = document.getElementById('edit-quiz-deadline-form');
+  if (editQuizForm) {
+    editQuizForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const res = await fetch('actions.php', { method: 'POST', body: new FormData(editQuizForm) });
+        const data = await res.json();
+        if (data.success) {
+          alert(data.message || 'Quiz schedule updated successfully!');
+          window.location.reload();
+        } else {
+          alert('Error: ' + (data.error || 'Failed to update quiz schedule.'));
+        }
+      } catch (err) {
+        alert('Network error updating quiz schedule.');
+      }
+    });
+  }
 });
+
+// =====================================================================
+// GLOBAL UCMS NOTIFICATIONS ENGINE (VANILLA JS)
+// =====================================================================
+window.toggleNotificationDropdown = function(e) {
+  if (e && e.stopPropagation) e.stopPropagation();
+  const dropdown = document.getElementById('notifications-dropdown');
+  if (dropdown) {
+    dropdown.classList.toggle('hidden');
+  }
+};
+
+// Close notifications dropdown when clicking anywhere outside
+document.addEventListener('click', (e) => {
+  const wrapper = document.getElementById('ucms-notifications-wrapper');
+  const dropdown = document.getElementById('notifications-dropdown');
+  if (dropdown && !dropdown.classList.contains('hidden')) {
+    if (wrapper && !wrapper.contains(e.target)) {
+      dropdown.classList.add('hidden');
+    }
+  }
+});
+
+window.markNotificationRead = async function(notifId, linkUrl) {
+  try {
+    const fd = new FormData();
+    fd.append('action', 'mark_notification_read');
+    fd.append('notification_id', notifId);
+
+    const res = await fetch('actions.php', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (data.success) {
+      const row = document.querySelector(`.notif-row[data-id="${notifId}"]`);
+      if (row) {
+        row.classList.remove('bg-blue-50/50');
+        const dot = row.querySelector('.w-2.h-2.rounded-full');
+        if (dot) dot.remove();
+      }
+      const badge = document.getElementById('notif-unread-badge');
+      const headerCount = document.getElementById('notif-header-count');
+      if (badge && !badge.classList.contains('hidden')) {
+        let count = parseInt(badge.textContent.trim()) || 0;
+        count = Math.max(0, count - 1);
+        badge.textContent = count;
+        if (count === 0) badge.classList.add('hidden');
+        if (headerCount) headerCount.textContent = count + ' unread';
+      }
+      if (linkUrl && linkUrl !== '#' && linkUrl !== '') {
+        window.location.href = linkUrl;
+      }
+    }
+  } catch (err) {
+    console.error('Error marking notification read:', err);
+  }
+};
+
+window.markAllNotificationsRead = async function() {
+  try {
+    const fd = new FormData();
+    fd.append('action', 'mark_all_notifications_read');
+
+    const res = await fetch('actions.php', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (data.success) {
+      document.querySelectorAll('.notif-row').forEach(r => {
+        r.classList.remove('bg-blue-50/50');
+        const dot = r.querySelector('.w-2.h-2.rounded-full');
+        if (dot) dot.remove();
+      });
+      const badge = document.getElementById('notif-unread-badge');
+      const headerCount = document.getElementById('notif-header-count');
+      if (badge) badge.classList.add('hidden');
+      if (headerCount) headerCount.textContent = '0 unread';
+    }
+  } catch (err) {
+    console.error('Error marking all notifications read:', err);
+  }
+};
+
+// =====================================================================
+// GLOBAL UCMS ANNOUNCEMENT EDIT & DELETE (VANILLA JS)
+// =====================================================================
+window.openEditAnnouncementModal = function(id, title, content, audience, expiresAt) {
+  const modal = document.getElementById('edit-announcement-modal');
+  if (modal) {
+    document.getElementById('edit-ann-id').value = id;
+    document.getElementById('edit-ann-title').value = title;
+    document.getElementById('edit-ann-content').value = content;
+    if (document.getElementById('edit-ann-audience')) {
+      document.getElementById('edit-ann-audience').value = audience || 'all';
+    }
+    if (document.getElementById('edit-ann-expires')) {
+      document.getElementById('edit-ann-expires').value = expiresAt || '';
+    }
+    modal.classList.add('open');
+  }
+};
+
+window.closeEditAnnouncementModal = function(e) {
+  const modal = document.getElementById('edit-announcement-modal');
+  if (modal) modal.classList.remove('open');
+};
+
+window.deleteAnnouncement = async function(id, title) {
+  if (!confirm(`Are you sure you want to permanently delete circular "${title}"?`)) return;
+  try {
+    const fd = new FormData();
+    fd.append('action', 'delete_announcement');
+    fd.append('announcement_id', id);
+
+    const res = await fetch('actions.php', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (data.success) {
+      alert(data.message || 'Circular deleted successfully.');
+      window.location.reload();
+    } else {
+      alert('Delete error: ' + (data.error || 'Failed to delete circular.'));
+    }
+  } catch (err) {
+    alert('Network error deleting announcement.');
+  }
+};
 
 // =====================================================================
 // GLOBAL UCMS LIGHTBOX VIEWER FOR ANNOUNCEMENT ATTACHMENTS (VANILLA JS)

@@ -8,13 +8,17 @@
 
 declare(strict_types=1);
 
-// Error reporting
-ini_set('display_errors', '1');
-ini_set('display_startup_errors', '1');
-error_reporting(E_ALL);
-
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/includes/auth.php';
+
+// Configure error display safely based on APP_ENV (disabled in production)
+$isDev = (getenv('APP_ENV') === 'development');
+ini_set('display_errors', $isDev ? '1' : '0');
+ini_set('display_startup_errors', $isDev ? '1' : '0');
+ini_set('log_errors', '1');
+error_reporting(E_ALL);
+
+sendSecurityHeaders();
 
 // Check if user is authenticated in active session
 $currentUser = getCurrentUser();

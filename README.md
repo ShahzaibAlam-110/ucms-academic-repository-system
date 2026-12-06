@@ -29,7 +29,7 @@ The system has been completely converted into a lightweight, framework-free arch
 2. **CSS3**: Custom responsive grid, flexbox layouts, institutional branding, cards, tables, and modal overlays without external CSS frameworks.
 3. **Vanilla JavaScript (ES6+)**: Pure client-side event delegation, modal controls, asynchronous AJAX requests, form validation, and image lightbox viewer without npm or JavaScript libraries.
 4. **PHP 8+**: Server-side request routing, session-based authentication, Role-Based Access Control (RBAC), CSRF protection, file upload validation, and audit logging.
-5. **MySQL**: Normalized relational database schema (`database.sql`) with 12 core tables, foreign key constraints, and sample data.
+5. **MySQL**: Normalized relational database schema (`database.sql`) with 17 relational tables, foreign key constraints, indexes, and non-destructive idempotent migrations (`migrate.php`).
 
 ---
 
@@ -102,55 +102,85 @@ All pre-configured accounts share the default password: **`password123`**
 ├── assets/                        # University seal, campus imagery, and graphic assets
 │   └── aistudio/                  # Institutional logos and campus photography
 ├── campus.jpg                     # Campus banner image
-├── change_password.php            # Secure password update endpoint
+├── change_password.php            # Secure password update endpoint (verifies current password)
 ├── config/
-│   └── db.php                     # Singleton PDO database connector (MySQL utf8mb4)
+│   ├── db.php                     # Singleton PDO database connector (.env + env vars)
+│   └── mail.php                   # Institutional SMTP / PHP mail() & fallback logger
 ├── css/
 │   └── style.css                  # Pure CSS3 stylesheet (zero framework dependencies)
-├── database.sql                   # 12-table relational MySQL database schema & sample data
+├── database.sql                   # Non-destructive 17-table MySQL schema & sample data
 ├── download.php                   # Authenticated secure document & attachment download engine
+├── forgot_password.php            # Secure password recovery request & rate-limiter
 ├── includes/                      # Reusable PHP modular includes
 │   ├── auth.php                   # Session security, RBAC enforcement, CSRF & audit helpers
 │   ├── header.php                 # Reusable HTML head, fonts, and stylesheets
 │   ├── footer.php                 # Reusable collegiate footer
-│   └── modals.php                 # Shared image lightbox viewer & password setup modals
+│   ├── modals.php                 # Shared lightbox, password setup & edit modals
+│   └── notifications_nav.php      # In-app notification bell & dropdown component
 ├── index.php                      # Master application entrypoint & role router
 ├── js/
 │   └── main.js                    # Pure Vanilla JavaScript engine (zero npm libraries)
-├── login.php                      # Authentication engine with password_verify()
+├── login.php                      # Authentication engine with rate limiting & session regen
 ├── logout.php                     # Session termination & cleanup
 ├── logo.png                       # High-resolution institutional seal
+├── migrate.php                    # Safe, idempotent database schema migration runner
+├── reset_password.php             # Single-use SHA-256 token password reset handler
 ├── start.sh                       # One-click startup script for PHP built-in server
-├── test_system.php                # Automated 13-point system verification test suite
+├── test_system.php                # Automated system verification test suite
 ├── uploads/                       # Secure file uploads storage
 │   ├── announcements/             # Notice attachments (PDFs, Word docs, images)
 │   └── documents/                 # Course handouts & syllabus materials
 └── views/                         # Role-specific collegiate workspaces
     ├── public_view.php            # Public homepage, admissions calendar & login portal
-    ├── student_view.php           # Student academic workspace (5 tabs)
-    ├── teacher_view.php           # Faculty workspace (5 tabs)
-    ├── hod_view.php               # HOD CS leadership console (4 tabs)
-    └── admin_view.php             # Master administrative console (5 tabs)
+    ├── student_view.php           # Student workspace (Overview, Updates, Courses, Timetable, Deadlines, Bookmarks)
+    ├── teacher_view.php           # Faculty workspace (Dashboard, Courses, Timetable, Handouts, Deadlines, Notices)
+    ├── hod_view.php               # HOD CS leadership console (Faculty, Courses, Timetables, Deadlines, Notices)
+    └── admin_view.php             # Master administrative console (Users, Timetable, Notices, CMS, Audit Trail)
 ```
 
 ---
 
-## 🗄️ Database Architecture (`database.sql`)
+## 🗄️ Database Architecture (`database.sql` & `migrate.php`)
 
-The database consists of **12 core relational tables**:
+The database consists of **17 relational tables** (strictly excluding grades, CGPA, examination results, or student assignment submissions):
 
 1. `departments`: Institutional departments (Computer Science, Business Administration, Electrical Engineering, Software Engineering).
-2. `users`: Multi-role user accounts with BCRYPT password hashes, roles, departments, designations, and semesters.
+2. `users`: Multi-role user accounts with BCRYPT password hashes, roles, departments, designations, status, and semesters.
 3. `courses`: Degree syllabus courses with course codes, credit hours, and semester levels.
 4. `course_allocations`: Faculty-to-course assignments for each academic term.
 5. `handouts`: Academic syllabus documents, lecture notes, and active versions.
 6. `resource_versions`: Immutable version archives tracking replacement reasons and timestamps.
 7. `timetables`: Lecture schedule slots with day, timeslot, venue, and section.
-8. `announcements`: Campus notices supporting optional attachment metadata (`attachment_name`, `attachment_url`, `attachment_type`, `attachment_size`).
+8. `announcements`: Campus notices supporting targeted audiences (`all`, `students`, `teachers`, `cs_only`, `department`, `course`), `expires_at`, and optional attachment metadata.
 9. `announcement_reads`: Student read receipts tracking unread counts.
 10. `student_reports`: Student grievances with weekly rate-limiting (max 3/week) and HOD/Admin resolution workflows.
 11. `cms_settings`: Key-value store for public homepage statistics and institutional settings.
-12. `audit_logs`: Immutable security audit trail recording logins, uploads, promotions, and downloads.
+12. `audit_logs`: Immutable security audit trail recording logins, failed logins, password resets, uploads, promotions, deadlines, and downloads.
+13. `password_resets`: Single-use SHA-256 hashed password recovery tokens with 1-hour expiry.
+14. `assignment_deadlines`: Course assignment due dates, cutoff times, and task briefs (schedule-only; no student file uploads or grading).
+15. `quiz_deadlines`: Scheduled quiz dates, start times, venues/rooms, and durations.
+16. `notifications`: Database-backed in-app notifications targeted by user, role, department, or course.
+17. `notification_reads`: Per-user read receipts for broadcast notifications.
+
+### Safe Migration & Backup Procedure
+Before upgrading an existing database:
+```bash
+mysqldump -u root -p ucms_portal > backup_$(date +%Y%m%d).sql
+php migrate.php
+```
+`database.sql` uses `CREATE DATABASE IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`, and `INSERT IGNORE` (no `DROP DATABASE` or `DROP TABLE`), and `migrate.php` safely adds missing tables/columns idempotently without deleting existing data.
+
+---
+
+## ⚙️ Environment & SMTP Configuration
+
+1. Copy `.env.example` to `.env`:
+   ```bash
+   cp .env.example .env
+   ```
+2. Configure MySQL credentials (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`) and `APP_ENV=production` in `.env`.
+3. For **Forgot Password** email delivery, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM_EMAIL`, and `SMTP_FROM_NAME` in `.env`.
+   - When an SMTP server is not configured (e.g., local XAMPP offline testing), `config/mail.php` safely logs password reset links to `logs/password_resets.log` (blocked from HTTP access via `.htaccess`) for administrator/developer verification.
 
 ---
 
