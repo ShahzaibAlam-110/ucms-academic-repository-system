@@ -51,23 +51,21 @@ try {
         // NOTIFICATIONS: FETCH, MARK READ, MARK ALL READ
         // =============================================================
         case 'get_notifications':
-            $uid  = (int)$user['id'];
-            $role = $user['role'];
-            $did  = $user['department_id'];
+            $uid = (int)$user['id'];
+            $nvParams = [':nr_uid' => $uid];
+            $nvWhere = buildNotificationVisibilitySql($user, $nvParams);
 
-            // Query relevant notifications for current user
+            // Query strictly targeted notifications for current user
             $nStmt = $pdo->prepare("
                 SELECT n.*, 
                        COALESCE(nr.id IS NOT NULL OR n.is_read = 1, 0) AS is_user_read
                 FROM notifications n
-                LEFT JOIN notification_reads nr ON n.id = nr.notification_id AND nr.user_id = :uid
-                WHERE (n.user_id = :uid)
-                   OR (n.user_id IS NULL AND (n.role = 'all' OR n.role = :role) 
-                       AND (n.department_id IS NULL OR n.department_id = :did))
+                LEFT JOIN notification_reads nr ON n.id = nr.notification_id AND nr.user_id = :nr_uid
+                WHERE {$nvWhere}
                 ORDER BY n.created_at DESC
                 LIMIT 25
             ");
-            $nStmt->execute([':uid' => $uid, ':role' => $role, ':did' => $did]);
+            $nStmt->execute($nvParams);
             $notifs = $nStmt->fetchAll();
 
             $unreadCount = 0;
@@ -92,6 +90,11 @@ try {
                 throw new Exception('Invalid notification ID.');
             }
 
+            if (!isUserEligibleForNotification($pdo, $user, $notifId)) {
+                http_response_code(403);
+                throw new Exception('Unauthorized: You do not have permission to access this notification.');
+            }
+
             // Insert read receipt
             $rStmt = $pdo->prepare("
                 INSERT IGNORE INTO notification_reads (notification_id, user_id, read_at) 
@@ -108,18 +111,18 @@ try {
 
         case 'mark_all_notifications_read':
             $uid = (int)$user['id'];
-            $role = $user['role'];
-            $did = $user['department_id'];
+            $nvParams = [':nr_uid' => $uid];
+            $nvWhere = buildNotificationVisibilitySql($user, $nvParams);
 
-            // Fetch unread notifications for this user
+            // Fetch unread notifications strictly eligible for this user
             $getUnread = $pdo->prepare("
                 SELECT n.id 
                 FROM notifications n
-                LEFT JOIN notification_reads nr ON n.id = nr.notification_id AND nr.user_id = :uid
-                WHERE ((n.user_id = :uid) OR (n.user_id IS NULL AND (n.role = 'all' OR n.role = :role) AND (n.department_id IS NULL OR n.department_id = :did)))
+                LEFT JOIN notification_reads nr ON n.id = nr.notification_id AND nr.user_id = :nr_uid
+                WHERE {$nvWhere}
                   AND nr.id IS NULL AND n.is_read = 0
             ");
-            $getUnread->execute([':uid' => $uid, ':role' => $role, ':did' => $did]);
+            $getUnread->execute($nvParams);
             $unreadIds = $getUnread->fetchAll(PDO::FETCH_COLUMN);
 
             if (!empty($unreadIds)) {
@@ -149,6 +152,22 @@ try {
             if ($annId <= 0) {
                 throw new Exception('Invalid announcement ID.');
             }
+
+            $aChk = $pdo->prepare("SELECT audience, department_id, expires_at FROM announcements WHERE id = :id LIMIT 1");
+            $aChk->execute([':id' => $annId]);
+            $annRow = $aChk->fetch();
+            if (!$annRow) {
+                throw new Exception('Announcement not found.');
+            }
+            if ($user['role'] === 'student') {
+                if (!in_array($annRow['audience'], ['all', 'students', 'cs_only', 'department', 'course'], true)
+                    || (!empty($annRow['department_id']) && (int)$annRow['department_id'] !== (int)($user['department_id'] ?? 0))
+                    || (!empty($annRow['expires_at']) && $annRow['expires_at'] < date('Y-m-d'))) {
+                    http_response_code(403);
+                    throw new Exception('Unauthorized: You cannot access this announcement.');
+                }
+            }
+
             $stmt = $pdo->prepare("
                 INSERT IGNORE INTO announcement_reads (announcement_id, user_id, read_at) 
                 VALUES (:aid, :uid, NOW())
@@ -1503,9 +1522,9 @@ try {
             $perPage = min(50, max(5, (int)($_GET['per_page'] ?? $_POST['per_page'] ?? 10)));
             $offset  = ($page - 1) * $perPage;
 
-            // Role-based scope authorization
+            // Role-based scope authorization (Student announcement search is disabled per policy)
             $allowedScopesByRole = [
-                'student' => ['courses', 'handouts', 'announcements', 'assignment_deadlines', 'quiz_deadlines', 'timetables', 'notifications'],
+                'student' => ['courses', 'handouts', 'assignment_deadlines', 'quiz_deadlines', 'timetables', 'notifications'],
                 'teacher' => ['courses', 'handouts', 'announcements', 'assignment_deadlines', 'quiz_deadlines', 'timetables', 'inquiries', 'notifications'],
                 'hod'     => ['faculty', 'students', 'courses', 'handouts', 'announcements', 'assignment_deadlines', 'quiz_deadlines', 'timetables', 'inquiries', 'notifications', 'audit_logs'],
                 'admin'   => ['users', 'faculty', 'students', 'departments', 'courses', 'handouts', 'announcements', 'assignment_deadlines', 'quiz_deadlines', 'timetables', 'inquiries', 'notifications', 'audit_logs'],
@@ -1705,10 +1724,7 @@ try {
                 $selectSql = "SELECT n.id, n.title, n.message, n.type, n.link_url, n.created_at, COALESCE(nr.id IS NOT NULL OR n.is_read = 1, 0) AS is_user_read";
                 $orderSql = "ORDER BY n.created_at DESC";
                 $params[':nuid'] = $uid;
-                $where[] = "((n.user_id = :uid2) OR (n.user_id IS NULL AND (n.role = 'all' OR n.role = :urole) AND (n.department_id IS NULL OR n.department_id = :udid)))";
-                $params[':uid2'] = $uid;
-                $params[':urole'] = $role;
-                $params[':udid'] = $userDid;
+                $where[] = buildNotificationVisibilitySql($user, $params);
                 if ($readStatus === 'unread') {
                     $where[] = "(nr.id IS NULL AND n.is_read = 0)";
                 } elseif ($readStatus === 'read') {

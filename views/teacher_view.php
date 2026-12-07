@@ -30,37 +30,40 @@ $ttStmt = $pdo->prepare("
 $ttStmt->execute([':uid' => $user['id']]);
 $myTimetable = $ttStmt->fetchAll();
 
-// Teacher's uploaded handouts with current version
+// Teacher's uploaded handouts strictly for their assigned courses
 $hStmt = $pdo->prepare("
     SELECT h.*, c.code AS course_code, c.title AS course_title
     FROM handouts h
     JOIN courses c ON h.course_id = c.id
+    JOIN course_allocations ca ON c.id = ca.course_id AND ca.faculty_id = :ca_uid
     WHERE h.uploaded_by = :uid
     ORDER BY h.updated_at DESC
 ");
-$hStmt->execute([':uid' => $user['id']]);
+$hStmt->execute([':ca_uid' => $user['id'], ':uid' => $user['id']]);
 $myHandouts = $hStmt->fetchAll();
 
-// Version archives for teacher
+// Version archives strictly for teacher's assigned courses
 $verStmt = $pdo->prepare("
     SELECT rv.*, h.title AS handout_title, c.code AS course_code
     FROM resource_versions rv
     JOIN handouts h ON rv.handout_id = h.id
     JOIN courses c ON h.course_id = c.id
+    JOIN course_allocations ca ON c.id = ca.course_id AND ca.faculty_id = :ca_uid
     WHERE h.uploaded_by = :uid
     ORDER BY rv.archived_at DESC LIMIT 10
 ");
-$verStmt->execute([':uid' => $user['id']]);
+$verStmt->execute([':ca_uid' => $user['id'], ':uid' => $user['id']]);
 $versionArchives = $verStmt->fetchAll();
 
-// Student Inquiries relevant to this faculty
+// Student Inquiries strictly within this faculty member's department
 $repStmt = $pdo->prepare("
     SELECT sr.*, u.full_name AS student_name, u.roll_number AS student_roll
     FROM student_reports sr
     JOIN users u ON sr.student_id = u.id
+    WHERE u.department_id = :did
     ORDER BY sr.created_at DESC LIMIT 20
 ");
-$repStmt->execute();
+$repStmt->execute([':did' => (int)($user['department_id'] ?? 0)]);
 $inquiries = $repStmt->fetchAll();
 
 $pendingInquiriesCount = 0;
@@ -70,12 +73,15 @@ foreach ($inquiries as $inq) {
     }
 }
 
-// Administrative circulars
-$circStmt = $pdo->query("
+// Administrative circulars targeted to faculty / teacher's department
+$circStmt = $pdo->prepare("
     SELECT * FROM announcements 
-    WHERE audience IN ('all', 'teachers') 
+    WHERE audience IN ('all', 'teachers')
+      AND (department_id IS NULL OR department_id = :did)
+      AND (expires_at IS NULL OR expires_at >= CURDATE())
     ORDER BY created_at DESC LIMIT 6
 ");
+$circStmt->execute([':did' => (int)($user['department_id'] ?? 0)]);
 $circulars = $circStmt->fetchAll();
 
 // Calculate total credit hours

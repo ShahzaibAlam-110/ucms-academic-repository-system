@@ -9,7 +9,7 @@
 $user = $_SESSION['user'];
 $pdo = Database::getConnection();
 
-$csDeptId = 1;
+$csDeptId = (int)($user['department_id'] ?? 1);
 
 // 1. Fetch all 14 Computer Science Faculty Members
 $facultyStmt = $pdo->prepare("
@@ -68,12 +68,14 @@ foreach ($deptReports as $r) {
     }
 }
 
-// Announcements for HOD
-$annStmt = $pdo->query("
+// Announcements for HOD (scoped to department or university-wide)
+$annStmt = $pdo->prepare("
     SELECT * FROM announcements 
-    WHERE audience IN ('all', 'teachers') 
+    WHERE audience IN ('all', 'teachers', 'department')
+      AND (department_id IS NULL OR department_id = :did)
     ORDER BY created_at DESC LIMIT 5
 ");
+$annStmt->execute([':did' => $csDeptId]);
 $deptAnnouncements = $annStmt->fetchAll();
 
 // Fetch Department Assignment Deadlines for Academic Oversight

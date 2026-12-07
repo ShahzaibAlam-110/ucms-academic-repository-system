@@ -155,9 +155,9 @@ if ($userRole === 'student') {
 } elseif ($userRole === 'teacher') {
     $allocChk = $pdo->prepare("SELECT id FROM course_allocations WHERE course_id = :cid AND faculty_id = :fid LIMIT 1");
     $allocChk->execute([':cid' => $handout['course_id'], ':fid' => (int)$currentUser['id']]);
-    if (!$allocChk->fetch() && $userDept !== (int)$handout['course_dept_id']) {
+    if (!$allocChk->fetch()) {
         http_response_code(403);
-        die('Access denied: You are only authorized to download resources for your assigned courses or department.');
+        die('Access denied: Teachers can only download handouts for courses officially assigned to them.');
     }
 } elseif ($userRole !== 'admin') {
     http_response_code(403);

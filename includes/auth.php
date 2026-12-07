@@ -209,3 +209,57 @@ function dispatchNotification(
         error_log("Notification dispatch error: " . $e->getMessage());
     }
 }
+
+/**
+ * Build strict SQL WHERE clause for notification visibility & recipient targeting.
+ * Enforces individual recipient, role, department, semester, and teacher course-assignment rules.
+ */
+function buildNotificationVisibilitySql(array $user, array &$params): string {
+    $uid  = (int)($user['id'] ?? 0);
+    $role = $user['role'] ?? 'student';
+    $did  = (int)($user['department_id'] ?? 0);
+    $sem  = (int)($user['semester'] ?? 0);
+
+    $params[':nv_uid']  = $uid;
+    $params[':nv_role'] = $role;
+    $params[':nv_did']  = $did;
+
+    $courseClause = 'n.course_id IS NULL';
+    if ($role === 'student') {
+        $params[':nv_cdid'] = $did;
+        $params[':nv_csem'] = $sem;
+        $courseClause = "(n.course_id IS NULL OR EXISTS (SELECT 1 FROM courses nc WHERE nc.id = n.course_id AND nc.department_id = :nv_cdid AND nc.semester = :nv_csem))";
+    } elseif ($role === 'teacher') {
+        $params[':nv_cuid'] = $uid;
+        $courseClause = "(n.course_id IS NULL OR EXISTS (SELECT 1 FROM course_allocations nca WHERE nca.course_id = n.course_id AND nca.faculty_id = :nv_cuid))";
+    } elseif ($role === 'hod') {
+        $params[':nv_cdid'] = $did;
+        $courseClause = "(n.course_id IS NULL OR EXISTS (SELECT 1 FROM courses nc WHERE nc.id = n.course_id AND nc.department_id = :nv_cdid))";
+    } elseif ($role === 'admin') {
+        $courseClause = '1=1';
+    }
+
+    return "(
+        n.user_id = :nv_uid
+        OR (
+            n.user_id IS NULL
+            AND (n.role = 'all' OR n.role = :nv_role)
+            AND (n.department_id IS NULL OR n.department_id = :nv_did)
+            AND {$courseClause}
+        )
+    )";
+}
+
+/**
+ * Verify whether a user is authorized to view or modify a specific notification.
+ */
+function isUserEligibleForNotification(PDO $pdo, array $user, int $notifId): bool {
+    if ($notifId <= 0) {
+        return false;
+    }
+    $params = [':nv_target_id' => $notifId];
+    $whereSql = buildNotificationVisibilitySql($user, $params);
+    $stmt = $pdo->prepare("SELECT n.id FROM notifications n WHERE n.id = :nv_target_id AND {$whereSql} LIMIT 1");
+    $stmt->execute($params);
+    return (bool)$stmt->fetch();
+}

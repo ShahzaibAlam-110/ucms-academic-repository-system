@@ -5,23 +5,21 @@
  */
 
 if (!isset($inAppNotifications)) {
-    $uid  = (int)($user['id'] ?? 0);
-    $role = $user['role'] ?? 'student';
-    $did  = $user['department_id'] ?? null;
+    $uid = (int)($user['id'] ?? 0);
 
     try {
+        $nvParams = [':nr_uid' => $uid];
+        $nvWhere = buildNotificationVisibilitySql($user, $nvParams);
         $nStmt = $pdo->prepare("
             SELECT n.*, 
                    COALESCE(nr.id IS NOT NULL OR n.is_read = 1, 0) AS is_user_read
             FROM notifications n
-            LEFT JOIN notification_reads nr ON n.id = nr.notification_id AND nr.user_id = :uid
-            WHERE (n.user_id = :uid)
-               OR (n.user_id IS NULL AND (n.role = 'all' OR n.role = :role) 
-                   AND (n.department_id IS NULL OR n.department_id = :did))
+            LEFT JOIN notification_reads nr ON n.id = nr.notification_id AND nr.user_id = :nr_uid
+            WHERE {$nvWhere}
             ORDER BY n.created_at DESC
             LIMIT 25
         ");
-        $nStmt->execute([':uid' => $uid, ':role' => $role, ':did' => $did]);
+        $nStmt->execute($nvParams);
         $inAppNotifications = $nStmt->fetchAll();
 
         $inAppUnreadCount = 0;

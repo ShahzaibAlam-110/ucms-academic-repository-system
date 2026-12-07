@@ -10,7 +10,6 @@ $spScopes = match ($spRole) {
     'student' => [
         'handouts'             => 'Course Handouts',
         'courses'              => 'Enrolled Courses',
-        'announcements'        => 'Announcements',
         'assignment_deadlines' => 'Assignment Deadlines',
         'quiz_deadlines'       => 'Quiz Deadlines',
         'timetables'           => 'Timetable Slots',
@@ -134,3 +133,4 @@ $spScopes = match ($spRole) {
     <button type="button" id="ucms-next-page" onclick="ucmsChangeSearchPage(1)" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-slate-700 cursor-pointer">Next →</button>
   </div>
 </section>
+
