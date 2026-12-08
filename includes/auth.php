@@ -265,10 +265,53 @@ function isUserEligibleForNotification(PDO $pdo, array $user, int $notifId): boo
 }
 
 /**
- * Build strict SQL WHERE clause for announcement visibility & targeting.
- * Enforces role audience, department, semester/course, and expiration rules.
+ * Resolve the Computer Science department ID dynamically from the `departments` table
+ * using its unique institutional code ('CS').
+ * Returns null if missing or ambiguous (never hardcodes numeric ID 1).
  */
-function buildAnnouncementVisibilitySql(array $user, array &$params): string {
+function getComputerScienceDepartmentId(PDO $pdo): ?int {
+    static $cached = false;
+    static $csDeptId = null;
+
+    if ($cached) {
+        return $csDeptId;
+    }
+
+    try {
+        $stmt = $pdo->query("SELECT id FROM departments WHERE UPPER(TRIM(code)) = 'CS'");
+        $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        if (count($ids) === 1 && (int)$ids[0] > 0) {
+            $csDeptId = (int)$ids[0];
+        } else {
+            error_log('Security Config Error: Computer Science department (code=CS) is missing or ambiguous. Count=' . count($ids));
+            $csDeptId = null;
+        }
+    } catch (Exception $e) {
+        error_log('Failed to resolve CS department ID: ' . $e->getMessage());
+        $csDeptId = null;
+    }
+
+    $cached = true;
+    return $csDeptId;
+}
+
+/**
+ * Determine if the authenticated user belongs to the Computer Science department.
+ */
+function isComputerScienceUser(PDO $pdo, array $user): bool {
+    $userDid = (int)($user['department_id'] ?? 0);
+    if ($userDid <= 0) {
+        return false;
+    }
+    $csDeptId = getComputerScienceDepartmentId($pdo);
+    return ($csDeptId !== null && $userDid === $csDeptId);
+}
+
+/**
+ * Build strict SQL WHERE clause for announcement visibility & targeting.
+ * Enforces role audience, database-verified CS-only targeting, department, semester/course, and expiration rules.
+ */
+function buildAnnouncementVisibilitySql(array $user, array &$params, ?PDO $pdo = null): string {
     $uid  = (int)($user['id'] ?? 0);
     $role = $user['role'] ?? 'student';
     $did  = (int)($user['department_id'] ?? 0);
@@ -278,25 +321,31 @@ function buildAnnouncementVisibilitySql(array $user, array &$params): string {
         return '1=1';
     }
 
+    if ($pdo === null) {
+        $pdo = Database::getConnection();
+    }
+
+    $isCsUser = isComputerScienceUser($pdo, $user);
+
     $params[':av_did'] = $did;
     $expiryClause = '(a.expires_at IS NULL OR a.expires_at >= CURDATE())';
 
     if ($role === 'student') {
         $params[':av_cdid'] = $did;
         $params[':av_csem'] = $sem;
-        $audList = ($did === 1)
+        $audList = $isCsUser
             ? "('all', 'students', 'cs_only', 'department', 'course')"
             : "('all', 'students', 'department', 'course')";
         $courseClause = "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM courses ac WHERE ac.id = a.course_id AND ac.department_id = :av_cdid AND ac.semester = :av_csem))";
     } elseif ($role === 'teacher') {
         $params[':av_cuid'] = $uid;
-        $audList = ($did === 1)
+        $audList = $isCsUser
             ? "('all', 'teachers', 'cs_only', 'department', 'course')"
             : "('all', 'teachers', 'department', 'course')";
         $courseClause = "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM course_allocations aca WHERE aca.course_id = a.course_id AND aca.faculty_id = :av_cuid))";
     } elseif ($role === 'hod') {
         $params[':av_cdid'] = $did;
-        $audList = ($did === 1)
+        $audList = $isCsUser
             ? "('all', 'teachers', 'cs_only', 'department', 'course')"
             : "('all', 'teachers', 'department', 'course')";
         $courseClause = "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM courses ac WHERE ac.id = a.course_id AND ac.department_id = :av_cdid))";
@@ -320,7 +369,7 @@ function isUserEligibleForAnnouncement(PDO $pdo, array $user, int $annId): bool 
         return false;
     }
     $params = [':av_target_id' => $annId];
-    $whereSql = buildAnnouncementVisibilitySql($user, $params);
+    $whereSql = buildAnnouncementVisibilitySql($user, $params, $pdo);
     $stmt = $pdo->prepare("SELECT a.id FROM announcements a WHERE a.id = :av_target_id AND {$whereSql} LIMIT 1");
     $stmt->execute($params);
     return (bool)$stmt->fetch();

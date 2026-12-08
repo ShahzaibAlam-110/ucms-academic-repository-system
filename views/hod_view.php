@@ -74,7 +74,7 @@ foreach ($deptReports as $r) {
 
 // Announcements for HOD (centralized strict targeting)
 $hodAnnParams = [];
-$hodAnnWhere = buildAnnouncementVisibilitySql($user, $hodAnnParams);
+$hodAnnWhere = buildAnnouncementVisibilitySql($user, $hodAnnParams, $pdo);
 $annStmt = $pdo->prepare("
     SELECT a.* FROM announcements a
     WHERE {$hodAnnWhere}

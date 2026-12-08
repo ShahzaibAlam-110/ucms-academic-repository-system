@@ -75,7 +75,7 @@ foreach ($inquiries as $inq) {
 
 // Administrative circulars targeted to faculty / teacher's department
 $circParams = [];
-$circWhere = buildAnnouncementVisibilitySql($user, $circParams);
+$circWhere = buildAnnouncementVisibilitySql($user, $circParams, $pdo);
 $circStmt = $pdo->prepare("
     SELECT a.* FROM announcements a
     WHERE {$circWhere}

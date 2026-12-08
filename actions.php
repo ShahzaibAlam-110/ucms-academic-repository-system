@@ -675,10 +675,22 @@ try {
                 }
             }
             if ($user['role'] === 'hod') {
-                $deptId = $user['department_id'] ?? 1;
+                $deptId = (int)$user['department_id'];
                 if ($audience === 'all') {
-                    $audience = 'cs_only';
+                    $audience = isComputerScienceUser($pdo, $user) ? 'cs_only' : 'department';
                 }
+            }
+
+            // Resolve verified Computer Science department ID when audience is cs_only
+            if ($audience === 'cs_only') {
+                $csDeptId = getComputerScienceDepartmentId($pdo);
+                if ($csDeptId === null) {
+                    throw new Exception('Configuration error: Computer Science department (code: CS) could not be uniquely identified.');
+                }
+                if ($user['role'] === 'hod' && (int)$user['department_id'] !== $csDeptId) {
+                    throw new Exception('Unauthorized: Only Computer Science HOD or Admin may publish CS-only announcements.');
+                }
+                $deptId = $csDeptId;
             }
 
             $attachmentName = null;
@@ -815,7 +827,7 @@ try {
                 throw new Exception('Unauthorized.');
             }
 
-            $annId    = (int)($_POST['id'] ?? 0);
+            $annId    = (int)($_POST['announcement_id'] ?? $_POST['id'] ?? 0);
             $title    = trim($_POST['title'] ?? '');
             $content  = trim($_POST['content'] ?? '');
             $priority = trim($_POST['priority'] ?? 'normal');
@@ -835,19 +847,31 @@ try {
             }
 
             // Authorization: Author, Admin, or HOD within department
-            if ($user['role'] === 'teacher' && $ann['author_id'] != $user['id']) {
+            if ($user['role'] === 'teacher' && (int)$ann['author_id'] !== (int)$user['id']) {
                 throw new Exception('Teachers may only edit their own announcements.');
             }
-            if ($user['role'] === 'hod' && $ann['author_id'] != $user['id'] && $user['role'] !== 'admin') {
-                if (!empty($ann['department_id']) && $ann['department_id'] != $user['department_id']) {
+            if ($user['role'] === 'hod' && (int)$ann['author_id'] !== (int)$user['id']) {
+                if (!empty($ann['department_id']) && (int)$ann['department_id'] !== (int)$user['department_id']) {
                     throw new Exception('HOD authority is restricted to their departmental circulars.');
                 }
+            }
+
+            $editDeptId = $ann['department_id'];
+            if ($audience === 'cs_only') {
+                $csDeptId = getComputerScienceDepartmentId($pdo);
+                if ($csDeptId === null) {
+                    throw new Exception('Configuration error: Computer Science department (code: CS) could not be uniquely identified.');
+                }
+                if ($user['role'] === 'hod' && (int)$user['department_id'] !== $csDeptId) {
+                    throw new Exception('Unauthorized: Only Computer Science HOD or Admin may target CS-only announcements.');
+                }
+                $editDeptId = $csDeptId;
             }
 
             $up = $pdo->prepare("
                 UPDATE announcements 
                 SET title = :title, content = :content, priority = :prio, audience = :aud, 
-                    expires_at = :expires, updated_at = NOW()
+                    department_id = :did, expires_at = :expires, updated_at = NOW()
                 WHERE id = :id
             ");
             $up->execute([
@@ -855,6 +879,7 @@ try {
                 ':content' => $content,
                 ':prio'    => $priority,
                 ':aud'     => $audience,
+                ':did'     => $editDeptId,
                 ':expires' => $expiresAt,
                 ':id'      => $annId
             ]);
@@ -869,7 +894,7 @@ try {
                 throw new Exception('Unauthorized.');
             }
 
-            $annId = (int)($_POST['id'] ?? 0);
+            $annId = (int)($_POST['announcement_id'] ?? $_POST['id'] ?? 0);
             $chk = $pdo->prepare("SELECT * FROM announcements WHERE id = :id LIMIT 1");
             $chk->execute([':id' => $annId]);
             $ann = $chk->fetch();
@@ -1594,7 +1619,7 @@ try {
                 $fromSql = "FROM announcements a LEFT JOIN users u ON a.author_id = u.id";
                 $selectSql = "SELECT a.id, a.title, a.content, a.audience, a.priority, a.expires_at, a.attachment_name, a.attachment_type, a.created_at, u.full_name AS author_name";
                 $orderSql = "ORDER BY a.created_at DESC";
-                $where[] = buildAnnouncementVisibilitySql($user, $params);
+                $where[] = buildAnnouncementVisibilitySql($user, $params, $pdo);
                 if ($role === 'admin' && $filterDept > 0) {
                     $where[] = "a.department_id = :fdid";
                     $params[':fdid'] = $filterDept;

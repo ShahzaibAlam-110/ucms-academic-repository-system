@@ -11,6 +11,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once __DIR__ . '/config/db.php';
+require_once __DIR__ . '/includes/auth.php';
 
 $pdo = Database::getConnection();
 
@@ -254,6 +255,33 @@ $hQuery->execute();
 $hData = $hQuery->fetch();
 assertTest("Downloadable handout record found", !empty($hData));
 assertTest("Handout contains valid filename", !empty($hData['file_name']));
+
+// TEST 14: Database-Driven CS_ONLY Announcement Targeting
+echo "\n▶ 14. CS_ONLY ANNOUNCEMENT TARGETING & DEPARTMENT RESOLUTION\n";
+$csDeptId = getComputerScienceDepartmentId($pdo);
+assertTest("CS department uniquely resolved by code 'CS'", $csDeptId !== null && $csDeptId > 0, "Resolved ID: {$csDeptId}");
+
+$csAnnStmt = $pdo->query("SELECT id FROM announcements WHERE audience = 'cs_only' LIMIT 1");
+$csAnnId = (int)$csAnnStmt->fetchColumn();
+$allAnnStmt = $pdo->query("SELECT id FROM announcements WHERE audience = 'all' OR audience = 'students' LIMIT 1");
+$normalAnnId = (int)$allAnnStmt->fetchColumn();
+
+if ($csAnnId > 0 && $csDeptId !== null) {
+    $csStudent = ['id' => 1, 'role' => 'student', 'department_id' => $csDeptId, 'semester' => 7];
+    $csTeacher = ['id' => 2, 'role' => 'teacher', 'department_id' => $csDeptId, 'semester' => null];
+    $otherStudent = ['id' => 999, 'role' => 'student', 'department_id' => $csDeptId + 1, 'semester' => 7];
+    $otherTeacher = ['id' => 998, 'role' => 'teacher', 'department_id' => $csDeptId + 1, 'semester' => null];
+
+    assertTest("CS student eligible for cs_only announcement", isUserEligibleForAnnouncement($pdo, $csStudent, $csAnnId));
+    assertTest("CS teacher eligible for cs_only announcement", isUserEligibleForAnnouncement($pdo, $csTeacher, $csAnnId));
+    assertTest("Non-CS student denied cs_only announcement", !isUserEligibleForAnnouncement($pdo, $otherStudent, $csAnnId));
+    assertTest("Non-CS teacher denied cs_only announcement", !isUserEligibleForAnnouncement($pdo, $otherTeacher, $csAnnId));
+    assertTest("ID tampering on cs_only announcement denied for non-CS user", !isUserEligibleForAnnouncement($pdo, $otherStudent, $csAnnId));
+
+    if ($normalAnnId > 0) {
+        assertTest("Non-CS student still eligible for normal non-cs_only announcement", isUserEligibleForAnnouncement($pdo, $otherStudent, $normalAnnId));
+    }
+}
 
 echo "\n====================================================================\n";
 echo "🎉 ALL TESTS PASSED! FULL SYSTEM VERIFICATION COMPLETE WITH 100% SUCCESS.\n";

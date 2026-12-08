@@ -17,7 +17,7 @@ if ($studentDeptId <= 0 || $currentSemester <= 0) {
 
 // Fetch announcements with read status (centralized strict targeting)
 $annParams = [':ar_uid' => $user['id']];
-$annWhere = buildAnnouncementVisibilitySql($user, $annParams);
+$annWhere = buildAnnouncementVisibilitySql($user, $annParams, $pdo);
 $annQuery = $pdo->prepare("
     SELECT a.*, (ar.id IS NOT NULL) AS is_read
     FROM announcements a
