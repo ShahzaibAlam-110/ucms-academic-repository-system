@@ -8,17 +8,24 @@
 $user = $_SESSION['user'];
 $pdo = Database::getConnection();
 
-// Fetch announcements with read status (respecting department & expiration date)
+$studentDeptId   = (int)($user['department_id'] ?? 0);
+$currentSemester = (int)($user['semester'] ?? 0);
+if ($studentDeptId <= 0 || $currentSemester <= 0) {
+    http_response_code(403);
+    die('Access denied: Your student account is missing an assigned department or semester.');
+}
+
+// Fetch announcements with read status (centralized strict targeting)
+$annParams = [':ar_uid' => $user['id']];
+$annWhere = buildAnnouncementVisibilitySql($user, $annParams);
 $annQuery = $pdo->prepare("
     SELECT a.*, (ar.id IS NOT NULL) AS is_read
     FROM announcements a
-    LEFT JOIN announcement_reads ar ON a.id = ar.announcement_id AND ar.user_id = :uid
-    WHERE a.audience IN ('all', 'students', 'cs_only', 'department', 'course')
-      AND (a.department_id IS NULL OR a.department_id = :did)
-      AND (a.expires_at IS NULL OR a.expires_at >= CURDATE())
+    LEFT JOIN announcement_reads ar ON a.id = ar.announcement_id AND ar.user_id = :ar_uid
+    WHERE {$annWhere}
     ORDER BY FIELD(a.priority, 'urgent', 'important', 'normal'), a.created_at DESC
 ");
-$annQuery->execute([':uid' => $user['id'], ':did' => $user['department_id'] ?? 1]);
+$annQuery->execute($annParams);
 $announcements = $annQuery->fetchAll();
 
 $unreadCount = 0;
@@ -26,8 +33,7 @@ foreach ($announcements as $a) {
     if (!$a['is_read']) $unreadCount++;
 }
 
-// Fetch enrolled courses for semester 7 (or user's current semester)
-$currentSemester = $user['semester'] ?? 7;
+// Fetch enrolled courses for student's department and current semester
 $courseQuery = $pdo->prepare("
     SELECT c.*, u.full_name AS instructor_name
     FROM courses c
@@ -36,7 +42,7 @@ $courseQuery = $pdo->prepare("
     WHERE c.department_id = :did AND c.semester = :sem
     ORDER BY c.code ASC
 ");
-$courseQuery->execute([':did' => $user['department_id'] ?? 1, ':sem' => $currentSemester]);
+$courseQuery->execute([':did' => $studentDeptId, ':sem' => $currentSemester]);
 $enrolledCourses = $courseQuery->fetchAll();
 
 // Fetch handouts for these courses
@@ -47,7 +53,7 @@ $handoutQuery = $pdo->prepare("
     WHERE c.department_id = :did AND c.semester = :sem
     ORDER BY h.week_number ASC, h.id DESC
 ");
-$handoutQuery->execute([':did' => $user['department_id'] ?? 1, ':sem' => $currentSemester]);
+$handoutQuery->execute([':did' => $studentDeptId, ':sem' => $currentSemester]);
 $handouts = $handoutQuery->fetchAll();
 
 // Fetch timetable for student
@@ -59,7 +65,7 @@ $ttQuery = $pdo->prepare("
     WHERE c.department_id = :did AND c.semester = :sem
     ORDER BY FIELD(t.day_of_week, 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'), t.timeslot ASC
 ");
-$ttQuery->execute([':did' => $user['department_id'] ?? 1, ':sem' => $currentSemester]);
+$ttQuery->execute([':did' => $studentDeptId, ':sem' => $currentSemester]);
 $timetables = $ttQuery->fetchAll();
 
 // Fetch assignment deadlines for student's enrolled courses (Strictly schedule & brief - No submissions/grading)
@@ -71,7 +77,7 @@ $asgStmt = $pdo->prepare("
     WHERE c.department_id = :did AND c.semester = :sem
     ORDER BY a.due_date ASC, a.due_time ASC
 ");
-$asgStmt->execute([':did' => $user['department_id'] ?? 1, ':sem' => $currentSemester]);
+$asgStmt->execute([':did' => $studentDeptId, ':sem' => $currentSemester]);
 $assignmentDeadlines = $asgStmt->fetchAll();
 
 // Fetch quiz deadlines for student's enrolled courses (Schedule & venue only - No submissions/grading)
@@ -83,7 +89,7 @@ $quizStmt = $pdo->prepare("
     WHERE c.department_id = :did AND c.semester = :sem
     ORDER BY q.quiz_date ASC, q.quiz_time ASC
 ");
-$quizStmt->execute([':did' => $user['department_id'] ?? 1, ':sem' => $currentSemester]);
+$quizStmt->execute([':did' => $studentDeptId, ':sem' => $currentSemester]);
 $quizDeadlines = $quizStmt->fetchAll();
 
 // Check recent report quota in past 7 days

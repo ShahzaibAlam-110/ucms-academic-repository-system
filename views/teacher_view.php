@@ -74,14 +74,14 @@ foreach ($inquiries as $inq) {
 }
 
 // Administrative circulars targeted to faculty / teacher's department
+$circParams = [];
+$circWhere = buildAnnouncementVisibilitySql($user, $circParams);
 $circStmt = $pdo->prepare("
-    SELECT * FROM announcements 
-    WHERE audience IN ('all', 'teachers')
-      AND (department_id IS NULL OR department_id = :did)
-      AND (expires_at IS NULL OR expires_at >= CURDATE())
-    ORDER BY created_at DESC LIMIT 6
+    SELECT a.* FROM announcements a
+    WHERE {$circWhere}
+    ORDER BY a.created_at DESC LIMIT 6
 ");
-$circStmt->execute([':did' => (int)($user['department_id'] ?? 0)]);
+$circStmt->execute($circParams);
 $circulars = $circStmt->fetchAll();
 
 // Calculate total credit hours

@@ -9,7 +9,11 @@
 $user = $_SESSION['user'];
 $pdo = Database::getConnection();
 
-$csDeptId = (int)($user['department_id'] ?? 1);
+$csDeptId = (int)($user['department_id'] ?? 0);
+if ($csDeptId <= 0) {
+    http_response_code(403);
+    die('Access denied: Your HOD account is not assigned to a valid academic department.');
+}
 
 // 1. Fetch all 14 Computer Science Faculty Members
 $facultyStmt = $pdo->prepare("
@@ -68,14 +72,15 @@ foreach ($deptReports as $r) {
     }
 }
 
-// Announcements for HOD (scoped to department or university-wide)
+// Announcements for HOD (centralized strict targeting)
+$hodAnnParams = [];
+$hodAnnWhere = buildAnnouncementVisibilitySql($user, $hodAnnParams);
 $annStmt = $pdo->prepare("
-    SELECT * FROM announcements 
-    WHERE audience IN ('all', 'teachers', 'department')
-      AND (department_id IS NULL OR department_id = :did)
-    ORDER BY created_at DESC LIMIT 5
+    SELECT a.* FROM announcements a
+    WHERE {$hodAnnWhere}
+    ORDER BY a.created_at DESC LIMIT 5
 ");
-$annStmt->execute([':did' => $csDeptId]);
+$annStmt->execute($hodAnnParams);
 $deptAnnouncements = $annStmt->fetchAll();
 
 // Fetch Department Assignment Deadlines for Academic Oversight

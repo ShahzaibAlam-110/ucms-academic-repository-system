@@ -263,3 +263,65 @@ function isUserEligibleForNotification(PDO $pdo, array $user, int $notifId): boo
     $stmt->execute($params);
     return (bool)$stmt->fetch();
 }
+
+/**
+ * Build strict SQL WHERE clause for announcement visibility & targeting.
+ * Enforces role audience, department, semester/course, and expiration rules.
+ */
+function buildAnnouncementVisibilitySql(array $user, array &$params): string {
+    $uid  = (int)($user['id'] ?? 0);
+    $role = $user['role'] ?? 'student';
+    $did  = (int)($user['department_id'] ?? 0);
+    $sem  = (int)($user['semester'] ?? 0);
+
+    if ($role === 'admin') {
+        return '1=1';
+    }
+
+    $params[':av_did'] = $did;
+    $expiryClause = '(a.expires_at IS NULL OR a.expires_at >= CURDATE())';
+
+    if ($role === 'student') {
+        $params[':av_cdid'] = $did;
+        $params[':av_csem'] = $sem;
+        $audList = ($did === 1)
+            ? "('all', 'students', 'cs_only', 'department', 'course')"
+            : "('all', 'students', 'department', 'course')";
+        $courseClause = "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM courses ac WHERE ac.id = a.course_id AND ac.department_id = :av_cdid AND ac.semester = :av_csem))";
+    } elseif ($role === 'teacher') {
+        $params[':av_cuid'] = $uid;
+        $audList = ($did === 1)
+            ? "('all', 'teachers', 'cs_only', 'department', 'course')"
+            : "('all', 'teachers', 'department', 'course')";
+        $courseClause = "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM course_allocations aca WHERE aca.course_id = a.course_id AND aca.faculty_id = :av_cuid))";
+    } elseif ($role === 'hod') {
+        $params[':av_cdid'] = $did;
+        $audList = ($did === 1)
+            ? "('all', 'teachers', 'cs_only', 'department', 'course')"
+            : "('all', 'teachers', 'department', 'course')";
+        $courseClause = "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM courses ac WHERE ac.id = a.course_id AND ac.department_id = :av_cdid))";
+    } else {
+        return '1=0';
+    }
+
+    return "(
+        a.audience IN {$audList}
+        AND (a.department_id IS NULL OR a.department_id = :av_did)
+        AND {$courseClause}
+        AND {$expiryClause}
+    )";
+}
+
+/**
+ * Verify whether a user is authorized to view or mark-read a specific announcement.
+ */
+function isUserEligibleForAnnouncement(PDO $pdo, array $user, int $annId): bool {
+    if ($annId <= 0) {
+        return false;
+    }
+    $params = [':av_target_id' => $annId];
+    $whereSql = buildAnnouncementVisibilitySql($user, $params);
+    $stmt = $pdo->prepare("SELECT a.id FROM announcements a WHERE a.id = :av_target_id AND {$whereSql} LIMIT 1");
+    $stmt->execute($params);
+    return (bool)$stmt->fetch();
+}

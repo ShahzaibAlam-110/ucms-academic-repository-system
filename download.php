@@ -30,37 +30,10 @@ if ($announcementId > 0) {
         die('No attachment found for this notification.');
     }
 
-    // Role & Audience Authorization Check
-    $userRole = $currentUser['role'];
-    $userDept = $currentUser['department_id'];
-
-    if ($ann['audience'] === 'teachers' && $userRole === 'student') {
+    // Centralized Role, Audience, Department, Course & Expiry Authorization Check
+    if (!isUserEligibleForAnnouncement($pdo, $currentUser, $announcementId)) {
         http_response_code(403);
-        die('Access denied: This document is restricted to institutional faculty members.');
-    }
-
-    if ($ann['audience'] === 'cs_only' && $userDept !== 1 && $userRole !== 'admin') {
-        http_response_code(403);
-        die('Access denied: This circular is restricted to the Department of Computer Science.');
-    }
-
-    if (!empty($ann['department_id']) && (int)$ann['department_id'] !== (int)$userDept && $userRole !== 'admin') {
-        http_response_code(403);
-        die('Access denied: This circular is restricted to another academic department.');
-    }
-
-    if ($userRole === 'student' && !empty($ann['expires_at']) && $ann['expires_at'] < date('Y-m-d')) {
-        http_response_code(403);
-        die('Access denied: This circular has expired.');
-    }
-
-    if ($userRole === 'student' && !empty($ann['course_id'])) {
-        $cChk = $pdo->prepare("SELECT id FROM courses WHERE id = :cid AND department_id = :did AND semester = :sem LIMIT 1");
-        $cChk->execute([':cid' => $ann['course_id'], ':did' => $userDept, ':sem' => (int)($currentUser['semester'] ?? 0)]);
-        if (!$cChk->fetch()) {
-            http_response_code(403);
-            die('Access denied: This notice attachment is restricted to another course or semester.');
-        }
+        die('Access denied: You are not authorized to download this circular attachment.');
     }
 
     // Audit download

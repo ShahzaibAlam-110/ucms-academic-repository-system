@@ -23,6 +23,13 @@ $action = $_POST['action'] ?? $_GET['action'] ?? '';
 $user   = $_SESSION['user'];
 $pdo    = Database::getConnection();
 
+// HOD accounts must always have a valid assigned department_id (> 0)
+if (($user['role'] ?? '') === 'hod' && (int)($user['department_id'] ?? 0) <= 0) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'error' => 'HOD account is not assigned to a valid academic department.']);
+    exit;
+}
+
 // State-changing requests must verify CSRF token
 $stateChangingActions = [
     'mark_notification_read', 'mark_all_notifications_read', 'mark_read',
@@ -153,19 +160,9 @@ try {
                 throw new Exception('Invalid announcement ID.');
             }
 
-            $aChk = $pdo->prepare("SELECT audience, department_id, expires_at FROM announcements WHERE id = :id LIMIT 1");
-            $aChk->execute([':id' => $annId]);
-            $annRow = $aChk->fetch();
-            if (!$annRow) {
-                throw new Exception('Announcement not found.');
-            }
-            if ($user['role'] === 'student') {
-                if (!in_array($annRow['audience'], ['all', 'students', 'cs_only', 'department', 'course'], true)
-                    || (!empty($annRow['department_id']) && (int)$annRow['department_id'] !== (int)($user['department_id'] ?? 0))
-                    || (!empty($annRow['expires_at']) && $annRow['expires_at'] < date('Y-m-d'))) {
-                    http_response_code(403);
-                    throw new Exception('Unauthorized: You cannot access this announcement.');
-                }
+            if (!isUserEligibleForAnnouncement($pdo, $user, $annId)) {
+                http_response_code(403);
+                throw new Exception('Unauthorized: You are not an eligible recipient for this announcement.');
             }
 
             $stmt = $pdo->prepare("
@@ -1597,13 +1594,8 @@ try {
                 $fromSql = "FROM announcements a LEFT JOIN users u ON a.author_id = u.id";
                 $selectSql = "SELECT a.id, a.title, a.content, a.audience, a.priority, a.expires_at, a.attachment_name, a.attachment_type, a.created_at, u.full_name AS author_name";
                 $orderSql = "ORDER BY a.created_at DESC";
-                if ($role === 'student') {
-                    $where[] = "a.audience IN ('all','students','cs_only','department','course') AND (a.department_id IS NULL OR a.department_id = :udid) AND (a.expires_at IS NULL OR a.expires_at >= CURDATE())";
-                    $params[':udid'] = $userDid;
-                } elseif ($role === 'teacher' || $role === 'hod') {
-                    $where[] = "(a.department_id IS NULL OR a.department_id = :udid)";
-                    $params[':udid'] = $userDid;
-                } elseif ($filterDept > 0) {
+                $where[] = buildAnnouncementVisibilitySql($user, $params);
+                if ($role === 'admin' && $filterDept > 0) {
                     $where[] = "a.department_id = :fdid";
                     $params[':fdid'] = $filterDept;
                 }
