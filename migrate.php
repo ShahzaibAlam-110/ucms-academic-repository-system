@@ -137,9 +137,29 @@ try {
         $pdo->exec("ALTER TABLE announcements ADD COLUMN course_id INT UNSIGNED DEFAULT NULL AFTER department_id");
         echo " [added course_id]";
     }
+    if (!in_array('attachment_name', $annCols, true)) {
+        $pdo->exec("ALTER TABLE announcements ADD COLUMN attachment_name VARCHAR(255) DEFAULT NULL AFTER author_id");
+        echo " [added attachment_name]";
+    }
+    if (!in_array('attachment_url', $annCols, true)) {
+        $pdo->exec("ALTER TABLE announcements ADD COLUMN attachment_url VARCHAR(500) DEFAULT NULL AFTER attachment_name");
+        echo " [added attachment_url]";
+    }
+    if (!in_array('attachment_type', $annCols, true)) {
+        $pdo->exec("ALTER TABLE announcements ADD COLUMN attachment_type ENUM('image', 'document') DEFAULT NULL AFTER attachment_url");
+        echo " [added attachment_type]";
+    }
+    if (!in_array('attachment_size', $annCols, true)) {
+        $pdo->exec("ALTER TABLE announcements ADD COLUMN attachment_size VARCHAR(50) DEFAULT NULL AFTER attachment_type");
+        echo " [added attachment_size]";
+    }
     if (!in_array('expires_at', $annCols, true)) {
         $pdo->exec("ALTER TABLE announcements ADD COLUMN expires_at DATE DEFAULT NULL AFTER attachment_size");
         echo " [added expires_at]";
+    }
+    if (!in_array('updated_at', $annCols, true)) {
+        $pdo->exec("ALTER TABLE announcements ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at");
+        echo " [added updated_at]";
     }
     echo " OK\n";
 

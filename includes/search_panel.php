@@ -56,7 +56,13 @@ $spScopes = match ($spRole) {
     default => ['announcements' => 'Announcements'],
 };
 ?>
-<section id="ucms-global-search-panel" class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+<div class="flex justify-end mb-2">
+  <button type="button" onclick="document.getElementById('ucms-global-search-panel').classList.toggle('hidden')" class="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs cursor-pointer flex items-center gap-1.5">
+    <span>🔍</span>
+    <span>Toggle Academic Search &amp; Filter</span>
+  </button>
+</div>
+<section id="ucms-global-search-panel" class="hidden bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
     <div>
       <span class="text-[10px] font-black uppercase tracking-wider text-blue-900 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">Server-Side Search &amp; Filter</span>
