@@ -20,6 +20,13 @@ if (session_status() === PHP_SESSION_NONE) {
 
 require_once __DIR__ . '/../config/db.php';
 
+// Configure safe error handling globally across all PHP entrypoints
+$__ucmsIsDev = (getenv('APP_ENV') === 'development');
+ini_set('display_errors', $__ucmsIsDev ? '1' : '0');
+ini_set('display_startup_errors', $__ucmsIsDev ? '1' : '0');
+ini_set('log_errors', '1');
+error_reporting(E_ALL);
+
 /**
  * Send standard enterprise security headers
  */
@@ -57,11 +64,102 @@ function validateSessionTimeout(): void {
 }
 
 /**
- * Get currently authenticated user array or null
+ * Get currently authenticated user array (revalidated against DB once per request) or null.
+ * Suspended/inactive/deleted accounts lose access immediately; changed roles, departments,
+ * semesters, and has_changed_password take effect immediately.
  */
 function getCurrentUser(): ?array {
+    static $revalidated = false;
     validateSessionTimeout();
+
+    if (empty($_SESSION['user']['id'])) {
+        return null;
+    }
+
+    if (!$revalidated) {
+        try {
+            $pdo = Database::getConnection();
+            $stmt = $pdo->prepare("
+                SELECT u.id, u.username, u.email, u.full_name, u.role, u.department_id,
+                       u.semester, u.roll_number, u.designation, u.has_changed_password, u.status,
+                       d.name AS department_name, d.code AS department_code
+                FROM users u
+                LEFT JOIN departments d ON u.department_id = d.id
+                WHERE u.id = :id
+                LIMIT 1
+            ");
+            $stmt->execute([':id' => (int)$_SESSION['user']['id']]);
+            $fresh = $stmt->fetch();
+
+            if (!$fresh || ($fresh['status'] ?? '') !== 'active') {
+                $_SESSION = [];
+                if (ini_get("session.use_cookies")) {
+                    $params = session_get_cookie_params();
+                    setcookie(session_name(), '', time() - 42000,
+                        $params["path"], $params["domain"],
+                        $params["secure"], $params["httponly"]
+                    );
+                }
+                session_destroy();
+                $revalidated = true;
+                return null;
+            }
+
+            $_SESSION['user'] = array_merge($_SESSION['user'], $fresh);
+            $revalidated = true;
+        } catch (Exception $e) {
+            error_log('Session revalidation failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+
     return $_SESSION['user'] ?? null;
+}
+
+/**
+ * Retrieve the authoritative active academic session from cms_settings.
+ * Returns empty string if unconfigured (never invents or guesses a session).
+ */
+function getActiveAcademicSession(PDO $pdo): string {
+    static $cached = false;
+    static $activeSession = '';
+
+    if ($cached) {
+        return $activeSession;
+    }
+
+    try {
+        $stmt = $pdo->prepare("SELECT setting_value FROM cms_settings WHERE setting_key = 'active_session' LIMIT 1");
+        $stmt->execute();
+        $val = trim((string)($stmt->fetchColumn() ?: ''));
+        $activeSession = $val;
+    } catch (Exception $e) {
+        error_log('Failed to read active_session: ' . $e->getMessage());
+        $activeSession = '';
+    }
+
+    $cached = true;
+    return $activeSession;
+}
+
+/**
+ * Verify that a teacher has an active course allocation for the CURRENT academic session.
+ */
+function isTeacherAllocatedToCourse(PDO $pdo, int $facultyId, int $courseId): bool {
+    if ($facultyId <= 0 || $courseId <= 0) {
+        return false;
+    }
+    $activeSession = getActiveAcademicSession($pdo);
+    if ($activeSession === '') {
+        return false;
+    }
+    $stmt = $pdo->prepare("
+        SELECT id FROM course_allocations
+        WHERE course_id = :cid AND faculty_id = :fid AND session = :sess
+        LIMIT 1
+    ");
+    $stmt->execute([':cid' => $courseId, ':fid' => $facultyId, ':sess' => $activeSession]);
+    return (bool)$stmt->fetch();
 }
 
 /**
@@ -172,7 +270,8 @@ function checkLoginRateLimit(PDO $pdo, string $ip): bool {
         $failures = (int)$stmt->fetchColumn();
         return $failures < 5;
     } catch (Exception $e) {
-        return true; // Fail open for login availability if audit fails
+        error_log('Login rate limit check failed (failing closed): ' . $e->getMessage());
+        return false; // Fail closed on DB error to prevent brute-force bypass
     }
 }
 
@@ -231,7 +330,11 @@ function buildNotificationVisibilitySql(array $user, array &$params): string {
         $courseClause = "(n.course_id IS NULL OR EXISTS (SELECT 1 FROM courses nc WHERE nc.id = n.course_id AND nc.department_id = :nv_cdid AND nc.semester = :nv_csem))";
     } elseif ($role === 'teacher') {
         $params[':nv_cuid'] = $uid;
-        $courseClause = "(n.course_id IS NULL OR EXISTS (SELECT 1 FROM course_allocations nca WHERE nca.course_id = n.course_id AND nca.faculty_id = :nv_cuid))";
+        $activeSession = getActiveAcademicSession(Database::getConnection());
+        $params[':nv_csess'] = $activeSession;
+        $courseClause = ($activeSession !== '')
+            ? "(n.course_id IS NULL OR EXISTS (SELECT 1 FROM course_allocations nca WHERE nca.course_id = n.course_id AND nca.faculty_id = :nv_cuid AND nca.session = :nv_csess))"
+            : "n.course_id IS NULL";
     } elseif ($role === 'hod') {
         $params[':nv_cdid'] = $did;
         $courseClause = "(n.course_id IS NULL OR EXISTS (SELECT 1 FROM courses nc WHERE nc.id = n.course_id AND nc.department_id = :nv_cdid))";
@@ -339,10 +442,14 @@ function buildAnnouncementVisibilitySql(array $user, array &$params, ?PDO $pdo =
         $courseClause = "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM courses ac WHERE ac.id = a.course_id AND ac.department_id = :av_cdid AND ac.semester = :av_csem))";
     } elseif ($role === 'teacher') {
         $params[':av_cuid'] = $uid;
+        $activeSession = getActiveAcademicSession($pdo);
+        $params[':av_csess'] = $activeSession;
         $audList = $isCsUser
             ? "('all', 'teachers', 'cs_only', 'department', 'course')"
             : "('all', 'teachers', 'department', 'course')";
-        $courseClause = "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM course_allocations aca WHERE aca.course_id = a.course_id AND aca.faculty_id = :av_cuid))";
+        $courseClause = ($activeSession !== '')
+            ? "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM course_allocations aca WHERE aca.course_id = a.course_id AND aca.faculty_id = :av_cuid AND aca.session = :av_csess))"
+            : "a.course_id IS NULL";
     } elseif ($role === 'hod') {
         $params[':av_cdid'] = $did;
         $audList = $isCsUser

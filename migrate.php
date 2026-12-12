@@ -172,7 +172,21 @@ try {
     }
     echo " OK\n";
 
-    // 8. Seed sample deadlines and notifications if empty
+    // 8. Ensure authoritative active_session exists in cms_settings (derived from existing allocations)
+    echo "▶ Checking cms_settings active_session...";
+    $asStmt = $pdo->prepare("SELECT setting_value FROM cms_settings WHERE setting_key = 'active_session' LIMIT 1");
+    $asStmt->execute();
+    if (!$asStmt->fetchColumn()) {
+        $sessFromAlloc = $pdo->query("SELECT session FROM course_allocations ORDER BY allocated_at DESC LIMIT 1")->fetchColumn();
+        if ($sessFromAlloc) {
+            $pdo->prepare("INSERT IGNORE INTO cms_settings (setting_key, setting_value, updated_at) VALUES ('active_session', :s, NOW())")
+                ->execute([':s' => $sessFromAlloc]);
+            echo " [seeded {$sessFromAlloc}]";
+        }
+    }
+    echo " OK\n";
+
+    // 9. Seed sample deadlines and notifications if empty
     $asgCount = (int)$pdo->query("SELECT COUNT(*) FROM assignment_deadlines")->fetchColumn();
     if ($asgCount === 0) {
         echo "▶ Seeding initial verified assignment deadlines...";

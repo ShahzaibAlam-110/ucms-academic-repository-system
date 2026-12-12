@@ -12,6 +12,13 @@ require_once __DIR__ . '/includes/auth.php';
 sendSecurityHeaders();
 
 $currentUser = requireAuth('index.php');
+
+// Enforce mandatory first-login password change server-side
+if ((int)($currentUser['has_changed_password'] ?? 0) === 0) {
+    http_response_code(403);
+    die('Access denied: You must change your default password before downloading documents.');
+}
+
 $handoutId      = (int)($_GET['id'] ?? 0);
 $announcementId = (int)($_GET['announcement_id'] ?? 0);
 
@@ -126,11 +133,9 @@ if ($userRole === 'student') {
         die('Access denied: HOD access is restricted to resources within your own department.');
     }
 } elseif ($userRole === 'teacher') {
-    $allocChk = $pdo->prepare("SELECT id FROM course_allocations WHERE course_id = :cid AND faculty_id = :fid LIMIT 1");
-    $allocChk->execute([':cid' => $handout['course_id'], ':fid' => (int)$currentUser['id']]);
-    if (!$allocChk->fetch()) {
+    if (!isTeacherAllocatedToCourse($pdo, (int)$currentUser['id'], (int)$handout['course_id'])) {
         http_response_code(403);
-        die('Access denied: Teachers can only download handouts for courses officially assigned to them.');
+        die('Access denied: Teachers can only download handouts for courses actively assigned to them for the current academic session.');
     }
 } elseif ($userRole !== 'admin') {
     http_response_code(403);

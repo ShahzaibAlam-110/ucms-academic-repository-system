@@ -296,7 +296,8 @@ INSERT IGNORE INTO `cms_settings` (`setting_key`, `setting_value`) VALUES
 ('campus_contact_phone', '+92 (065) 9200-142'),
 ('campus_contact_email', 'admissions@ucms.edu.pk'),
 ('campus_address', 'Near Multan Road, Khanewal, Punjab, Pakistan'),
-('institution_notice', 'Higher Education Commission (HEC) Recognized & Affiliated Programs');
+('institution_notice', 'Higher Education Commission (HEC) Recognized & Affiliated Programs'),
+('active_session', 'Fall 2026');
 
 -- 11. AUDIT LOGS (Tamper-Evident Security Audit Trail)
 CREATE TABLE IF NOT EXISTS `audit_logs` (

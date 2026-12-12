@@ -2,21 +2,23 @@
 /**
  * UCMS Faculty / Teacher Workspace
  * View B: Ultra-Modern Collegiate 5-Tab Interface
- * Powered by pure HTML5, CSS3 (Tailwind-compiled), Vanilla JavaScript, PHP 8 & MySQL
+ * Powered by pure HTML5, CSS3, Vanilla JavaScript, PHP 8+ & MySQL
  */
 
 $user = $_SESSION['user'];
 $pdo = Database::getConnection();
 
-// Fetch assigned courses
+$activeSession = getActiveAcademicSession($pdo);
+
+// Fetch assigned courses for the CURRENT active academic session
 $courseStmt = $pdo->prepare("
     SELECT c.*, ca.session 
     FROM courses c
     JOIN course_allocations ca ON c.id = ca.course_id
-    WHERE ca.faculty_id = :uid
+    WHERE ca.faculty_id = :uid AND ca.session = :sess
     ORDER BY c.code ASC
 ");
-$courseStmt->execute([':uid' => $user['id']]);
+$courseStmt->execute([':uid' => $user['id'], ':sess' => $activeSession]);
 $assignedCourses = $courseStmt->fetchAll();
 
 // Fetch teacher's timetable
@@ -30,29 +32,27 @@ $ttStmt = $pdo->prepare("
 $ttStmt->execute([':uid' => $user['id']]);
 $myTimetable = $ttStmt->fetchAll();
 
-// Teacher's uploaded handouts strictly for their assigned courses
+// All handouts belonging to teacher's currently assigned courses (active session)
 $hStmt = $pdo->prepare("
     SELECT h.*, c.code AS course_code, c.title AS course_title
     FROM handouts h
     JOIN courses c ON h.course_id = c.id
-    JOIN course_allocations ca ON c.id = ca.course_id AND ca.faculty_id = :ca_uid
-    WHERE h.uploaded_by = :uid
+    JOIN course_allocations ca ON c.id = ca.course_id AND ca.faculty_id = :ca_uid AND ca.session = :sess
     ORDER BY h.updated_at DESC
 ");
-$hStmt->execute([':ca_uid' => $user['id'], ':uid' => $user['id']]);
+$hStmt->execute([':ca_uid' => $user['id'], ':sess' => $activeSession]);
 $myHandouts = $hStmt->fetchAll();
 
-// Version archives strictly for teacher's assigned courses
+// Version archives strictly for teacher's currently assigned courses
 $verStmt = $pdo->prepare("
     SELECT rv.*, h.title AS handout_title, c.code AS course_code
     FROM resource_versions rv
     JOIN handouts h ON rv.handout_id = h.id
     JOIN courses c ON h.course_id = c.id
-    JOIN course_allocations ca ON c.id = ca.course_id AND ca.faculty_id = :ca_uid
-    WHERE h.uploaded_by = :uid
+    JOIN course_allocations ca ON c.id = ca.course_id AND ca.faculty_id = :ca_uid AND ca.session = :sess
     ORDER BY rv.archived_at DESC LIMIT 10
 ");
-$verStmt->execute([':ca_uid' => $user['id'], ':uid' => $user['id']]);
+$verStmt->execute([':ca_uid' => $user['id'], ':sess' => $activeSession]);
 $versionArchives = $verStmt->fetchAll();
 
 // Student Inquiries strictly within this faculty member's department

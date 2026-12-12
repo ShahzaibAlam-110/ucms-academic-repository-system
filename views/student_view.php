@@ -2,7 +2,7 @@
 /**
  * UCMS Student Academic Workspace
  * View A: Ultra-Modern Collegiate 5-Tab Interface
- * Powered by pure HTML5, CSS3 (Tailwind-compiled), Vanilla JavaScript, PHP 8 & MySQL
+ * Powered by pure HTML5, CSS3, Vanilla JavaScript, PHP 8+ & MySQL
  */
 
 $user = $_SESSION['user'];
