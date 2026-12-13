@@ -51,11 +51,13 @@ if ($announcementId > 0) {
         "Downloaded notice attachment: {$ann['attachment_name']} (Notice #{$announcementId}: {$ann['title']})"
     );
 
-    // Path traversal prevention: resolve canonical path
+    // Path traversal & symlink prevention: canonical path must remain strictly inside uploads/announcements/
     $realUploadsBase = realpath(__DIR__ . '/uploads/announcements');
-    $requestedPath   = realpath(__DIR__ . '/' . ltrim($ann['attachment_url'], '/'));
+    $rawRelPath      = ltrim(str_replace('\\', '/', $ann['attachment_url']), '/');
+    $rawFullPath     = __DIR__ . '/' . $rawRelPath;
+    $requestedPath   = (!str_contains($rawRelPath, '..') && !is_link($rawFullPath)) ? realpath($rawFullPath) : false;
 
-    if ($requestedPath && $realUploadsBase && str_starts_with($requestedPath, $realUploadsBase) && is_readable($requestedPath)) {
+    if ($requestedPath && $realUploadsBase && str_starts_with($requestedPath, rtrim($realUploadsBase, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) && is_file($requestedPath) && is_readable($requestedPath)) {
         $mime = mime_content_type($requestedPath) ?: 'application/octet-stream';
         $downloadName = $ann['attachment_name'] ?: basename($requestedPath);
 
@@ -152,10 +154,11 @@ logAudit(
 
 $fileName = basename($handout['file_name']);
 $realUploadsBase = realpath(__DIR__ . '/uploads/documents');
-$filePath = realpath(__DIR__ . '/uploads/documents/' . $fileName);
+$rawFilePath = __DIR__ . '/uploads/documents/' . $fileName;
+$filePath = (!is_link($rawFilePath)) ? realpath($rawFilePath) : false;
 
-// If real physical file exists on disk within uploads/documents, stream it safely
-if ($filePath && $realUploadsBase && str_starts_with($filePath, $realUploadsBase) && is_readable($filePath)) {
+// If real physical file exists on disk strictly within uploads/documents/, stream it safely
+if ($filePath && $realUploadsBase && str_starts_with($filePath, rtrim($realUploadsBase, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) && is_file($filePath) && is_readable($filePath)) {
     $mime = mime_content_type($filePath) ?: 'application/octet-stream';
     header('Content-Description: File Transfer');
     header('Content-Type: ' . $mime);

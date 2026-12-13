@@ -21,15 +21,16 @@ $courseStmt = $pdo->prepare("
 $courseStmt->execute([':uid' => $user['id'], ':sess' => $activeSession]);
 $assignedCourses = $courseStmt->fetchAll();
 
-// Fetch teacher's timetable
+// Fetch teacher's timetable strictly for currently allocated courses in active session
 $ttStmt = $pdo->prepare("
     SELECT t.*, c.code AS course_code, c.title AS course_title
     FROM timetables t
     JOIN courses c ON t.course_id = c.id
+    JOIN course_allocations ca ON t.course_id = ca.course_id AND ca.faculty_id = :ca_uid AND ca.session = :sess
     WHERE t.faculty_id = :uid
     ORDER BY FIELD(t.day_of_week, 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'), t.timeslot ASC
 ");
-$ttStmt->execute([':uid' => $user['id']]);
+$ttStmt->execute([':ca_uid' => $user['id'], ':sess' => $activeSession, ':uid' => $user['id']]);
 $myTimetable = $ttStmt->fetchAll();
 
 // All handouts belonging to teacher's currently assigned courses (active session)

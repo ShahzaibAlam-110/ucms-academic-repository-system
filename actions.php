@@ -421,10 +421,18 @@ try {
                 throw new Exception('Assignment deadline record not found.');
             }
 
-            if ($user['role'] === 'teacher' && (int)$asg['faculty_id'] !== (int)$user['id']) {
-                throw new Exception('Unauthorized: You can only modify deadlines you created.');
+            if ($user['role'] === 'teacher') {
+                if (!isTeacherAllocatedToCourse($pdo, (int)$user['id'], (int)$asg['course_id'])) {
+                    http_response_code(403);
+                    throw new Exception('Unauthorized: You no longer hold an active allocation for this course.');
+                }
+                if ((int)$asg['faculty_id'] !== (int)$user['id']) {
+                    http_response_code(403);
+                    throw new Exception('Unauthorized: You can only modify deadlines you created.');
+                }
             }
             if ($user['role'] === 'hod' && (int)$asg['department_id'] !== (int)$user['department_id']) {
+                http_response_code(403);
                 throw new Exception('HOD authority is strictly restricted to your own department.');
             }
 
@@ -473,10 +481,18 @@ try {
                 throw new Exception('Deadline record not found.');
             }
 
-            if ($user['role'] === 'teacher' && (int)$asg['faculty_id'] !== (int)$user['id']) {
-                throw new Exception('Unauthorized to delete this record.');
+            if ($user['role'] === 'teacher') {
+                if (!isTeacherAllocatedToCourse($pdo, (int)$user['id'], (int)$asg['course_id'])) {
+                    http_response_code(403);
+                    throw new Exception('Unauthorized: You no longer hold an active allocation for this course.');
+                }
+                if ((int)$asg['faculty_id'] !== (int)$user['id']) {
+                    http_response_code(403);
+                    throw new Exception('Unauthorized to delete this record.');
+                }
             }
             if ($user['role'] === 'hod' && (int)$asg['department_id'] !== (int)$user['department_id']) {
+                http_response_code(403);
                 throw new Exception('HOD authority is strictly restricted to your own department.');
             }
 
@@ -584,10 +600,18 @@ try {
                 throw new Exception('Quiz deadline not found.');
             }
 
-            if ($user['role'] === 'teacher' && (int)$quiz['faculty_id'] !== (int)$user['id']) {
-                throw new Exception('Unauthorized to edit this quiz deadline.');
+            if ($user['role'] === 'teacher') {
+                if (!isTeacherAllocatedToCourse($pdo, (int)$user['id'], (int)$quiz['course_id'])) {
+                    http_response_code(403);
+                    throw new Exception('Unauthorized: You no longer hold an active allocation for this course.');
+                }
+                if ((int)$quiz['faculty_id'] !== (int)$user['id']) {
+                    http_response_code(403);
+                    throw new Exception('Unauthorized to edit this quiz deadline.');
+                }
             }
             if ($user['role'] === 'hod' && (int)$quiz['department_id'] !== (int)$user['department_id']) {
+                http_response_code(403);
                 throw new Exception('HOD authority is strictly restricted to your own department.');
             }
 
@@ -638,10 +662,18 @@ try {
                 throw new Exception('Quiz deadline not found.');
             }
 
-            if ($user['role'] === 'teacher' && (int)$quiz['faculty_id'] !== (int)$user['id']) {
-                throw new Exception('Unauthorized to delete this quiz.');
+            if ($user['role'] === 'teacher') {
+                if (!isTeacherAllocatedToCourse($pdo, (int)$user['id'], (int)$quiz['course_id'])) {
+                    http_response_code(403);
+                    throw new Exception('Unauthorized: You no longer hold an active allocation for this course.');
+                }
+                if ((int)$quiz['faculty_id'] !== (int)$user['id']) {
+                    http_response_code(403);
+                    throw new Exception('Unauthorized to delete this quiz.');
+                }
             }
             if ($user['role'] === 'hod' && (int)$quiz['department_id'] !== (int)$user['department_id']) {
+                http_response_code(403);
                 throw new Exception('HOD authority is strictly restricted to your own department.');
             }
 
@@ -682,8 +714,25 @@ try {
 
             // Role constraints
             if ($user['role'] === 'teacher') {
-                if (!in_array($audience, ['students', 'all', 'course'], true)) {
-                    $audience = 'students';
+                $deptId = (int)($user['department_id'] ?? 0);
+                if ($deptId <= 0) {
+                    http_response_code(403);
+                    throw new Exception('Teacher account is not assigned to a valid department.');
+                }
+                if ($audience === 'all' || !in_array($audience, ['students', 'department', 'course'], true)) {
+                    $audience = ($courseId !== null) ? 'course' : 'students';
+                }
+                if ($courseId !== null) {
+                    if (!isTeacherAllocatedToCourse($pdo, (int)$user['id'], $courseId)) {
+                        http_response_code(403);
+                        throw new Exception('Unauthorized: You may only target announcements to courses actively assigned to you.');
+                    }
+                    $cDeptChk = $pdo->prepare("SELECT department_id FROM courses WHERE id = :cid LIMIT 1");
+                    $cDeptChk->execute([':cid' => $courseId]);
+                    if ((int)$cDeptChk->fetchColumn() !== $deptId) {
+                        http_response_code(403);
+                        throw new Exception('Unauthorized: Course department mismatch.');
+                    }
                 }
             }
             if ($user['role'] === 'hod') {
@@ -924,11 +973,12 @@ try {
                 }
             }
 
-            // Remove physical attachment file safely (within uploads/announcements only)
+            // Remove physical attachment file safely (within uploads/announcements/ only)
             if (!empty($ann['attachment_url'])) {
                 $baseAnnDir = realpath(__DIR__ . '/uploads/announcements');
-                $filePath = realpath(__DIR__ . '/' . ltrim($ann['attachment_url'], '/'));
-                if ($baseAnnDir && $filePath && str_starts_with($filePath, $baseAnnDir) && is_file($filePath)) {
+                $rawPath    = __DIR__ . '/' . ltrim(str_replace('\\', '/', $ann['attachment_url']), '/');
+                $filePath   = !is_link($rawPath) ? realpath($rawPath) : false;
+                if ($baseAnnDir && $filePath && str_starts_with($filePath, rtrim($baseAnnDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) && is_file($filePath)) {
                     @unlink($filePath);
                 }
             }
@@ -1297,10 +1347,15 @@ try {
             $courseId  = (int)($_POST['course_id'] ?? 0);
             $facultyId = (int)($_POST['faculty_id'] ?? 0);
             $activeSession = getActiveAcademicSession($pdo);
-            $session   = trim($_POST['session'] ?? $activeSession);
-            if ($session === '') {
+            if ($activeSession === '') {
                 throw new Exception('No active academic session is configured.');
             }
+            $requestedSession = trim($_POST['session'] ?? $activeSession);
+            if ($requestedSession !== $activeSession) {
+                http_response_code(403);
+                throw new Exception("Course allocations may only be managed for the active academic session ({$activeSession}).");
+            }
+            $session = $activeSession;
 
             if ($courseId <= 0 || $facultyId <= 0) {
                 throw new Exception('Both course and faculty instructor must be selected.');
@@ -1787,8 +1842,11 @@ try {
                     $where[] = "c.department_id = :udid AND c.semester = :usem";
                     $params[':udid'] = $userDid; $params[':usem'] = $userSem;
                 } elseif ($role === 'teacher') {
-                    $where[] = "t.faculty_id = :uid";
+                    $activeSess = getActiveAcademicSession($pdo);
+                    $where[] = "t.faculty_id = :uid AND EXISTS (SELECT 1 FROM course_allocations ca WHERE ca.course_id = t.course_id AND ca.faculty_id = :ca_uid AND ca.session = :asess)";
                     $params[':uid'] = $uid;
+                    $params[':ca_uid'] = $uid;
+                    $params[':asess'] = $activeSess;
                 } elseif ($role === 'hod') {
                     $where[] = "c.department_id = :udid";
                     $params[':udid'] = $userDid;

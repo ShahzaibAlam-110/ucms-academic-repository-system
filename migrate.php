@@ -163,12 +163,20 @@ try {
     }
     echo " OK\n";
 
-    // 7. Check columns on audit_logs table
+    // 7. Check columns on audit_logs & student_reports tables
     echo "▶ Checking columns on audit_logs table...";
     $auditCols = $pdo->query("SHOW COLUMNS FROM audit_logs")->fetchAll(PDO::FETCH_COLUMN);
     if (!in_array('user_agent', $auditCols, true)) {
         $pdo->exec("ALTER TABLE audit_logs ADD COLUMN user_agent VARCHAR(255) DEFAULT NULL AFTER ip_address");
         echo " [added user_agent]";
+    }
+    echo " OK\n";
+
+    echo "▶ Checking columns on student_reports table...";
+    $repCols = $pdo->query("SHOW COLUMNS FROM student_reports")->fetchAll(PDO::FETCH_COLUMN);
+    if (!in_array('updated_at', $repCols, true)) {
+        $pdo->exec("ALTER TABLE student_reports ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at");
+        echo " [added updated_at]";
     }
     echo " OK\n";
 
