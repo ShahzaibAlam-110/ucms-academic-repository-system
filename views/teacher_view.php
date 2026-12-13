@@ -55,15 +55,17 @@ $verStmt = $pdo->prepare("
 $verStmt->execute([':ca_uid' => $user['id'], ':sess' => $activeSession]);
 $versionArchives = $verStmt->fetchAll();
 
-// Student Inquiries strictly within this faculty member's department
+// Student Inquiries strictly for students enrolled in courses actively assigned to this teacher
+$inqParams = [];
+$inqScopeSql = buildTeacherInquiryScopeSql($pdo, (int)$user['id'], $inqParams);
 $repStmt = $pdo->prepare("
     SELECT sr.*, u.full_name AS student_name, u.roll_number AS student_roll
     FROM student_reports sr
     JOIN users u ON sr.student_id = u.id
-    WHERE u.department_id = :did
+    WHERE {$inqScopeSql}
     ORDER BY sr.created_at DESC LIMIT 20
 ");
-$repStmt->execute([':did' => (int)($user['department_id'] ?? 0)]);
+$repStmt->execute($inqParams);
 $inquiries = $repStmt->fetchAll();
 
 $pendingInquiriesCount = 0;

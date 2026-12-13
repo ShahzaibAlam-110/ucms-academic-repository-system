@@ -283,6 +283,18 @@ if ($csAnnId > 0 && $csDeptId !== null) {
     }
 }
 
+// TEST 15: Teacher Problem Reports / Inquiries Authorization
+echo "\n▶ 15. TEACHER PROBLEM REPORTS / INQUIRIES COURSE-BASED AUTHORIZATION\n";
+$rep1Id = (int)$pdo->query("SELECT id FROM student_reports WHERE student_id = 1 LIMIT 1")->fetchColumn();
+if ($rep1Id > 0) {
+    // Teacher id=2 (dr_amna) is allocated to CS-401 (Dept 1, Sem 7), same as Student id=1
+    assertTest("Teacher A (dr_amna, Sem 7) authorized for Sem 7 student report", isTeacherAuthorizedForReport($pdo, 2, $rep1Id));
+    // Teacher id=6 (ms_sadia) is allocated ONLY to CS-204 (Dept 1, Sem 4) - different semester in same dept!
+    assertTest("Teacher B (ms_sadia, Sem 4) denied Sem 7 student report in same dept", !isTeacherAuthorizedForReport($pdo, 6, $rep1Id));
+    // Unallocated / non-existent teacher denied
+    assertTest("Unallocated teacher denied student report", !isTeacherAuthorizedForReport($pdo, 9999, $rep1Id));
+}
+
 echo "\n====================================================================\n";
 echo "🎉 ALL TESTS PASSED! FULL SYSTEM VERIFICATION COMPLETE WITH 100% SUCCESS.\n";
 echo "====================================================================\n";

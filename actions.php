@@ -243,7 +243,8 @@ try {
 
         case 'update_report_status':
             if ($user['role'] !== 'hod' && $user['role'] !== 'admin' && $user['role'] !== 'teacher') {
-                throw new Exception('Unauthorized: Leadership or administrative role required.');
+                http_response_code(403);
+                throw new Exception('Unauthorized: Leadership, faculty, or administrative role required.');
             }
 
             $reportId  = (int)($_POST['report_id'] ?? 0);
@@ -254,9 +255,14 @@ try {
                 throw new Exception('Invalid report identifier.');
             }
 
-            // Verify report ownership / department boundary
+            $allowedStatuses = ['Pending Review', 'Under Investigation', 'Resolved', 'Dismissed'];
+            if (!in_array($newStatus, $allowedStatuses, true)) {
+                throw new Exception('Invalid report status value.');
+            }
+
+            // Verify report exists & fetch student relationship details
             $chk = $pdo->prepare("
-                SELECT sr.*, u.department_id, u.full_name AS student_name, u.id AS student_uid
+                SELECT sr.*, u.department_id, u.semester, u.full_name AS student_name, u.id AS student_uid
                 FROM student_reports sr
                 JOIN users u ON sr.student_id = u.id
                 WHERE sr.id = :id
@@ -269,9 +275,16 @@ try {
                 throw new Exception('Student issue report record not found.');
             }
 
-            // HOD & Teacher boundary validation: strictly restricted to their department
-            if (($user['role'] === 'hod' || $user['role'] === 'teacher') && (int)$report['department_id'] !== (int)$user['department_id']) {
+            // HOD boundary validation: strictly restricted to their department
+            if ($user['role'] === 'hod' && (int)$report['department_id'] !== (int)$user['department_id']) {
+                http_response_code(403);
                 throw new Exception('Departmental boundary violation: You can only manage inquiries within your own department.');
+            }
+
+            // Teacher boundary validation: strictly restricted to students enrolled in courses actively assigned to this teacher
+            if ($user['role'] === 'teacher' && !isTeacherAuthorizedForReport($pdo, (int)$user['id'], $reportId)) {
+                http_response_code(403);
+                throw new Exception('Unauthorized: You may only manage reports submitted by students enrolled in your currently assigned courses.');
             }
 
             $up = $pdo->prepare("
@@ -1809,7 +1822,9 @@ try {
                 $fromSql = "FROM student_reports sr JOIN users u ON sr.student_id = u.id LEFT JOIN departments d ON u.department_id = d.id";
                 $selectSql = "SELECT sr.id, sr.category, sr.subject, sr.description, sr.status, sr.admin_notes, sr.created_at, u.full_name AS student_name, u.roll_number, d.name AS department_name";
                 $orderSql = "ORDER BY sr.created_at DESC";
-                if ($role === 'teacher' || $role === 'hod') {
+                if ($role === 'teacher') {
+                    $where[] = buildTeacherInquiryScopeSql($pdo, $uid, $params);
+                } elseif ($role === 'hod') {
                     $where[] = "u.department_id = :udid";
                     $params[':udid'] = $userDid;
                 } elseif ($filterDept > 0) {
@@ -1923,6 +1938,8 @@ try {
             throw new Exception("Unknown or unhandled request action: {$action}");
     }
 } catch (Exception $e) {
-    http_response_code(400);
+    if (http_response_code() === 200) {
+        http_response_code(400);
+    }
     echo json_encode(['success' => false, 'error' => $e->getMessage()]);
 }

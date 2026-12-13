@@ -163,6 +163,56 @@ function isTeacherAllocatedToCourse(PDO $pdo, int $facultyId, int $courseId): bo
 }
 
 /**
+ * Build SQL WHERE condition restricting student_reports (joined with student `users u`)
+ * to students enrolled in courses actively assigned to the teacher for the current session.
+ */
+function buildTeacherInquiryScopeSql(PDO $pdo, int $teacherId, array &$params): string {
+    if ($teacherId <= 0) {
+        return '1=0';
+    }
+    $activeSession = getActiveAcademicSession($pdo);
+    if ($activeSession === '') {
+        return '1=0';
+    }
+    $params[':ti_fid']  = $teacherId;
+    $params[':ti_sess'] = $activeSession;
+    return "(
+        u.role = 'student'
+        AND u.department_id IS NOT NULL
+        AND u.semester IS NOT NULL
+        AND EXISTS (
+            SELECT 1
+            FROM courses c_ti
+            JOIN course_allocations ca_ti ON ca_ti.course_id = c_ti.id
+            WHERE ca_ti.faculty_id = :ti_fid
+              AND ca_ti.session = :ti_sess
+              AND c_ti.department_id = u.department_id
+              AND c_ti.semester = u.semester
+        )
+    )";
+}
+
+/**
+ * Verify server-side whether a teacher is authorized to view or manage a specific student report.
+ */
+function isTeacherAuthorizedForReport(PDO $pdo, int $teacherId, int $reportId): bool {
+    if ($teacherId <= 0 || $reportId <= 0) {
+        return false;
+    }
+    $params = [':ti_rid' => $reportId];
+    $scopeSql = buildTeacherInquiryScopeSql($pdo, $teacherId, $params);
+    $stmt = $pdo->prepare("
+        SELECT sr.id
+        FROM student_reports sr
+        JOIN users u ON sr.student_id = u.id
+        WHERE sr.id = :ti_rid AND {$scopeSql}
+        LIMIT 1
+    ");
+    $stmt->execute($params);
+    return (bool)$stmt->fetch();
+}
+
+/**
  * Enforce authentication: redirect or exit if not authenticated
  */
 function requireAuth(?string $redirectUrl = 'index.php'): array {
