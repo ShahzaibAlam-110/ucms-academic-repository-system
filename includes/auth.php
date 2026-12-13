@@ -379,12 +379,14 @@ function buildNotificationVisibilitySql(array $user, array &$params): string {
         $params[':nv_csem'] = $sem;
         $courseClause = "(n.course_id IS NULL OR EXISTS (SELECT 1 FROM courses nc WHERE nc.id = n.course_id AND nc.department_id = :nv_cdid AND nc.semester = :nv_csem))";
     } elseif ($role === 'teacher') {
-        $params[':nv_cuid'] = $uid;
         $activeSession = getActiveAcademicSession(Database::getConnection());
-        $params[':nv_csess'] = $activeSession;
-        $courseClause = ($activeSession !== '')
-            ? "(n.course_id IS NULL OR EXISTS (SELECT 1 FROM course_allocations nca WHERE nca.course_id = n.course_id AND nca.faculty_id = :nv_cuid AND nca.session = :nv_csess))"
-            : "n.course_id IS NULL";
+        if ($activeSession !== '') {
+            $params[':nv_cuid'] = $uid;
+            $params[':nv_csess'] = $activeSession;
+            $courseClause = "(n.course_id IS NULL OR EXISTS (SELECT 1 FROM course_allocations nca WHERE nca.course_id = n.course_id AND nca.faculty_id = :nv_cuid AND nca.session = :nv_csess))";
+        } else {
+            $courseClause = "n.course_id IS NULL";
+        }
     } elseif ($role === 'hod') {
         $params[':nv_cdid'] = $did;
         $courseClause = "(n.course_id IS NULL OR EXISTS (SELECT 1 FROM courses nc WHERE nc.id = n.course_id AND nc.department_id = :nv_cdid))";
@@ -491,15 +493,17 @@ function buildAnnouncementVisibilitySql(array $user, array &$params, ?PDO $pdo =
             : "('all', 'students', 'department', 'course')";
         $courseClause = "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM courses ac WHERE ac.id = a.course_id AND ac.department_id = :av_cdid AND ac.semester = :av_csem))";
     } elseif ($role === 'teacher') {
-        $params[':av_cuid'] = $uid;
         $activeSession = getActiveAcademicSession($pdo);
-        $params[':av_csess'] = $activeSession;
         $audList = $isCsUser
             ? "('all', 'teachers', 'cs_only', 'department', 'course')"
             : "('all', 'teachers', 'department', 'course')";
-        $courseClause = ($activeSession !== '')
-            ? "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM course_allocations aca WHERE aca.course_id = a.course_id AND aca.faculty_id = :av_cuid AND aca.session = :av_csess))"
-            : "a.course_id IS NULL";
+        if ($activeSession !== '') {
+            $params[':av_cuid'] = $uid;
+            $params[':av_csess'] = $activeSession;
+            $courseClause = "(a.course_id IS NULL OR EXISTS (SELECT 1 FROM course_allocations aca WHERE aca.course_id = a.course_id AND aca.faculty_id = :av_cuid AND aca.session = :av_csess))";
+        } else {
+            $courseClause = "a.course_id IS NULL";
+        }
     } elseif ($role === 'hod') {
         $params[':av_cdid'] = $did;
         $audList = $isCsUser
